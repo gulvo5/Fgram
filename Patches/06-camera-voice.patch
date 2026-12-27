@@ -11,10 +11,10 @@ index 1c87ac2..6ceb98b 100644
          "//submodules/SaveToCameraRoll:SaveToCameraRoll",
          "//submodules/AnimatedStickerNode:AnimatedStickerNode",
 diff --git a/submodules/LegacyMediaPickerUI/Sources/LegacyMediaPickers.swift b/submodules/LegacyMediaPickerUI/Sources/LegacyMediaPickers.swift
-index 88add5f..e60ebe6 100644
+index 88add5f..242b437 100644
 --- a/submodules/LegacyMediaPickerUI/Sources/LegacyMediaPickers.swift
 +++ b/submodules/LegacyMediaPickerUI/Sources/LegacyMediaPickers.swift
-@@ -14,6 +14,37 @@ import LocalMediaResources
+@@ -14,6 +14,40 @@ import LocalMediaResources
  import LegacyUI
  import TextFormat
  import Photos
@@ -33,12 +33,15 @@ index 88add5f..e60ebe6 100644
 +        return path
 +    }
 +    let preservedProps = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
++    guard let nullValue = kCFNull else {
++        return path
++    }
 +    var strippedProps: [CFString: Any] = [
-+        kCGImagePropertyExifDictionary: kCFNull,
-+        kCGImagePropertyGPSDictionary: kCFNull,
-+        kCGImagePropertyTIFFDictionary: kCFNull,
-+        kCGImagePropertyIPTCDictionary: kCFNull,
-+        kCGImagePropertyMakerAppleDictionary: kCFNull,
++        kCGImagePropertyExifDictionary: nullValue,
++        kCGImagePropertyGPSDictionary: nullValue,
++        kCGImagePropertyTIFFDictionary: nullValue,
++        kCGImagePropertyIPTCDictionary: nullValue,
++        kCGImagePropertyMakerAppleDictionary: nullValue,
 +    ]
 +    if let orientation = preservedProps?[kCGImagePropertyOrientation] {
 +        strippedProps[kCGImagePropertyOrientation] = orientation
@@ -52,7 +55,7 @@ index 88add5f..e60ebe6 100644
  
  public func guessMimeTypeByFileExtension(_ ext: String) -> String {
      return TGMimeTypeMap.mimeType(forExtension: ext) ?? "application/binary"
-@@ -704,10 +735,11 @@ public func legacyAssetPickerEnqueueMessages(
+@@ -704,10 +738,11 @@ public func legacyAssetPickerEnqueueMessages(
                                          }
                                      }
                                      

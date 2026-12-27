@@ -64,10 +64,10 @@ index 33e36ec..e20bdb9 100644
                          if self.currentNodeMessageIsViewOnce || (duration < 30.0 && !self.currentMessageIsDismissed) {
                              if let node = self.controllerNode.pager.centralItemNode() as? UniversalVideoGalleryItemNode {
 diff --git a/submodules/LegacyMediaPickerUI/Sources/LegacyMediaPickers.swift b/submodules/LegacyMediaPickerUI/Sources/LegacyMediaPickers.swift
-index e60ebe6..bc8ad45 100644
+index 242b437..4f9fb94 100644
 --- a/submodules/LegacyMediaPickerUI/Sources/LegacyMediaPickers.swift
 +++ b/submodules/LegacyMediaPickerUI/Sources/LegacyMediaPickers.swift
-@@ -450,7 +450,8 @@ public func legacyAssetPickerEnqueueMessages(
+@@ -453,7 +453,8 @@ public func legacyAssetPickerEnqueueMessages(
                                          defer {
                                              EngineTempBox.shared.dispose(tempFile)
                                          }

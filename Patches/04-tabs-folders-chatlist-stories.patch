@@ -11,7 +11,7 @@ index 1bf9c6b..626ab1d 100644
          "//submodules/TelegramUI/Components/Stories/StoryPeerListComponent",
          "//submodules/TelegramUI/Components/Stories/AvatarStoryIndicatorComponent",
 diff --git a/submodules/ChatListUI/Sources/ChatListController.swift b/submodules/ChatListUI/Sources/ChatListController.swift
-index 044aa75..f03d61a 100644
+index 044aa75..20f5068 100644
 --- a/submodules/ChatListUI/Sources/ChatListController.swift
 +++ b/submodules/ChatListUI/Sources/ChatListController.swift
 @@ -46,6 +46,7 @@ import NavigationBarComponent
@@ -168,21 +168,6 @@ index 044aa75..f03d61a 100644
          if self.parent == nil, switchToChatsIfNeeded {
              if let navigationController = self.context.sharedContext.mainWindow?.viewController as? NavigationController {
                  for controller in navigationController.viewControllers {
-@@ -4654,6 +4690,14 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
-         self.activateSearch(filter: filter, query: query, skipScrolling: false, searchContentNode: searchContentNode)
-     }
-     
-+    override public func tabBarActivateSearch() {
-+        self.activateSearch(query: nil)
-+    }
-+
-+    override public func tabBarDeactivateSearch() {
-+        self.deactivateSearch(animated: true)
-+    }
-+
-     public func activateSearch(query: String? = nil) {
-         var isForum = false
-         if case .forum = self.location {
 diff --git a/submodules/ChatListUI/Sources/ChatListControllerNode.swift b/submodules/ChatListUI/Sources/ChatListControllerNode.swift
 index 12600a5..e970063 100644
 --- a/submodules/ChatListUI/Sources/ChatListControllerNode.swift
