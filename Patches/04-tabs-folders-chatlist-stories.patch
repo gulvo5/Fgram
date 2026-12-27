@@ -751,7 +751,7 @@ index b425733..92f09bf 100644
      visibility = [
          "//visibility:public",
 diff --git a/submodules/TelegramUI/Components/Stories/StoryFooterPanelComponent/Sources/StoryFooterPanelComponent.swift b/submodules/TelegramUI/Components/Stories/StoryFooterPanelComponent/Sources/StoryFooterPanelComponent.swift
-index de1d713..ae7de46 100644
+index de1d713..244957e 100644
 --- a/submodules/TelegramUI/Components/Stories/StoryFooterPanelComponent/Sources/StoryFooterPanelComponent.swift
 +++ b/submodules/TelegramUI/Components/Stories/StoryFooterPanelComponent/Sources/StoryFooterPanelComponent.swift
 @@ -13,6 +13,7 @@ import SwiftSignalKit
@@ -762,17 +762,41 @@ index de1d713..ae7de46 100644
  
  // Every counter of the footer (views, reactions, reposts) reads in the same compact form, "151.1K" or "1.2M".
  func storyFooterCountSegment(_ count: Int) -> AnimatedCountLabelView.Segment {
-@@ -827,7 +828,9 @@ public final class StoryFooterPanelComponent: Component {
+@@ -827,7 +828,17 @@ public final class StoryFooterPanelComponent: Component {
                      likeStatsTransition.setBounds(view: likeStatsText, bounds: CGRect(origin: CGPoint(), size: likeStatsFrame.size))
                  }
                  
 +                let fgramAllowRepost = FgramSettingsStore.shared.current().stories.allowRepostToStory
                  if component.canShare {
++                    let forwardButton: ComponentView<Empty>
++                    if let current = self.forwardButton {
++                        forwardButton = current
++                    } else {
++                        forwardButton = ComponentView()
++                        self.forwardButton = forwardButton
++                    }
++
 +                    if fgramAllowRepost {
                      let forwardStatsText: AnimatedCountLabelView
                      if let current = self.forwardStatsText {
                          forwardStatsText = current
-@@ -931,6 +934,16 @@ public final class StoryFooterPanelComponent: Component {
+@@ -867,14 +878,7 @@ public final class StoryFooterPanelComponent: Component {
+                         self.repostButton = repostButton
+                     }
+                     
+-                    let forwardButton: ComponentView<Empty>
+-                    if let current = self.forwardButton {
+-                        forwardButton = current
+-                    } else {
+-                        forwardButton = ComponentView()
+-                        self.forwardButton = forwardButton
+-                    }
+-                    
++
+                     let repostButtonSize = repostButton.update(
+                         transition: likeStatsTransition,
+                         component: AnyComponent(MessageInputActionButtonComponent(
+@@ -931,6 +935,16 @@ public final class StoryFooterPanelComponent: Component {
                          forwardStatsTransition.setPosition(view: forwardStatsText, position: forwardStatsFrame.center)
                          forwardStatsTransition.setBounds(view: forwardStatsText, bounds: CGRect(origin: CGPoint(), size: forwardStatsFrame.size))
                      }
