@@ -20,9 +20,6 @@ swift_library(
     deps = [
         ":FgramCore",
     ],
-    sdk_frameworks = [
-        "JavaScriptCore",
-    ],
     visibility = ["//visibility:public"],
 )
 
@@ -39,9 +36,6 @@ swift_library(
         "//submodules/AsyncDisplayKit:AsyncDisplayKit",
         "//submodules/Display:Display",
         "//submodules/SSignalKit/SwiftSignalKit:SwiftSignalKit",
-    ],
-    sdk_frameworks = [
-        "UIKit",
     ],
     visibility = ["//visibility:public"],
 )

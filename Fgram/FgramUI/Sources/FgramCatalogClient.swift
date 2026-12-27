@@ -9,9 +9,11 @@ public enum FgramCatalogClient {
         completion: @escaping @MainActor (Result<FgramPluginCatalog, Error>) -> Void
     ) {
         guard let url = URL(string: urlString) else {
-            completion(.failure(NSError(domain: "FgramCatalog", code: 1, userInfo: [
-                NSLocalizedDescriptionKey: "Неверный URL каталога",
-            ])))
+            Task { @MainActor in
+                completion(.failure(NSError(domain: "FgramCatalog", code: 1, userInfo: [
+                    NSLocalizedDescriptionKey: "Неверный URL каталога",
+                ])))
+            }
             return
         }
         var request = URLRequest(url: url, timeoutInterval: 15)
@@ -56,17 +58,21 @@ public enum FgramCatalogClient {
     ) {
         guard let catalogURL = URL(string: catalogURLString),
               var components = URLComponents(url: catalogURL, resolvingAgainstBaseURL: false) else {
-            completion(.failure(NSError(domain: "FgramCatalog", code: 3, userInfo: [
-                NSLocalizedDescriptionKey: "Некорректный адрес каталога",
-            ])))
+            Task { @MainActor in
+                completion(.failure(NSError(domain: "FgramCatalog", code: 3, userInfo: [
+                    NSLocalizedDescriptionKey: "Некорректный адрес каталога",
+                ])))
+            }
             return
         }
         components.path = "/api/v1/plugins/file/\(entry.file)"
         components.query = nil
         guard let scriptURL = components.url else {
-            completion(.failure(NSError(domain: "FgramCatalog", code: 4, userInfo: [
-                NSLocalizedDescriptionKey: "Не удалось собрать URL скрипта",
-            ])))
+            Task { @MainActor in
+                completion(.failure(NSError(domain: "FgramCatalog", code: 4, userInfo: [
+                    NSLocalizedDescriptionKey: "Не удалось собрать URL скрипта",
+                ])))
+            }
             return
         }
 

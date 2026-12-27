@@ -786,7 +786,7 @@ index 939eb57..e96f7a1 100644
      }
      let _ = try? scaledImageData.write(to: URL(fileURLWithPath: tempFilePath))
 diff --git a/submodules/TelegramUI/Sources/Chat/ChatControllerOpenViewOnceMediaMessage.swift b/submodules/TelegramUI/Sources/Chat/ChatControllerOpenViewOnceMediaMessage.swift
-index a40fe91..ab55918 100644
+index a40fe91..08442e6 100644
 --- a/submodules/TelegramUI/Sources/Chat/ChatControllerOpenViewOnceMediaMessage.swift
 +++ b/submodules/TelegramUI/Sources/Chat/ChatControllerOpenViewOnceMediaMessage.swift
 @@ -98,6 +98,7 @@ import PeerSelectionController
@@ -797,7 +797,7 @@ index a40fe91..ab55918 100644
  import TextSelectionNode
  import ChatMessagePollBubbleContentNode
  import ChatMessageItem
-@@ -147,7 +148,34 @@ extension ChatControllerImpl {
+@@ -147,7 +148,39 @@ extension ChatControllerImpl {
                              presentImpl?(c)
                          }
                      )),
@@ -818,7 +818,12 @@ index a40fe91..ab55918 100644
 +                                    let _ = try? FileManager.default.removeItem(at: exportUrl)
 +                                    let _ = try? FileManager.default.copyItem(at: URL(fileURLWithPath: data.path), to: exportUrl)
 +                                    let activity = UIActivityViewController(activityItems: [exportUrl], applicationActivities: nil)
-+                                    self.present(activity, in: .window(.root))
++                                    activity.popoverPresentationController?.sourceView = self.view
++                                    var presenter: UIViewController = self
++                                    while let presented = presenter.presentedViewController {
++                                        presenter = presented
++                                    }
++                                    presenter.present(activity, animated: true)
 +                                } else {
 +                                    let _ = (SaveToCameraRoll.saveToCameraRoll(context: self.context, userLocation: .peer(message.id.peerId), mediaReference: .message(message: MessageReference(message._asMessage()), media: media))
 +                                    |> deliverOnMainQueue).start(completed: { [weak self] in
@@ -834,10 +839,17 @@ index a40fe91..ab55918 100644
                      closeAction: { [weak self] in
                          if let self {
 diff --git a/submodules/TelegramUI/Sources/ChatController.swift b/submodules/TelegramUI/Sources/ChatController.swift
-index 51ea8df..0209460 100644
+index 51ea8df..f138f25 100644
 --- a/submodules/TelegramUI/Sources/ChatController.swift
 +++ b/submodules/TelegramUI/Sources/ChatController.swift
-@@ -11263,7 +11263,10 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+@@ -1,5 +1,6 @@
+ import Foundation
+ import UIKit
++import FgramCore
+ import Postbox
+ import SwiftSignalKit
+ import Display
+@@ -11263,7 +11264,10 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
          guard let contentData = self.contentData else {
              return
          }
