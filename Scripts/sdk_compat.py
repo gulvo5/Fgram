@@ -111,4 +111,17 @@ func presentSimPlanStatusCheck(context: AccountContext, present: @escaping (View
         "#if false",
         count=4,
     )
+
+    # 5. ShareScreen: avoid Xcode 26.6 SIL ownership verifier crash in OSSACompleteLifetime
+    replace_exact(
+        upstream / "submodules/TelegramUI/Components/ShareScreen/BUILD",
+        """    copts = [
+        "-warnings-as-errors",
+    ],""",
+        """    copts = [
+        "-warnings-as-errors",
+        "-Xfrontend",
+        "-disable-sil-ownership-verifier",
+    ],""",
+    )
     print("Applied Xcode 26 SDK compatibility shims cleanly.")
