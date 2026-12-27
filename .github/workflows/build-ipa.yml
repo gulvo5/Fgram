@@ -133,6 +133,38 @@ jobs:
         run: |
           python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
 
+      - name: Refresh expired fake-codesigning provisioning profiles
+        working-directory: upstream
+        run: |
+          python3 - << 'EOF'
+          import datetime, glob, os, plistlib, subprocess, tempfile
+
+          IDENTITY = "Apple Distribution: Telegram FZ-LLC (C67CF9S4VU)"
+          KEYCHAIN = "temp.keychain"
+          subprocess.run(["security", "unlock-keychain", "-p", "secret", KEYCHAIN], check=True)
+
+          for profile in sorted(glob.glob("build-system/fake-codesigning/profiles/*.mobileprovision")):
+              raw_plist = subprocess.check_output(["security", "cms", "-D", "-i", profile])
+              pl = plistlib.loads(raw_plist)
+              old_exp = pl.get("ExpirationDate")
+              pl["ExpirationDate"] = datetime.datetime(2030, 10, 29, 0, 0, 0)
+              pl.pop("DER-Encoded-Profile", None)
+
+              with tempfile.NamedTemporaryFile(suffix=".plist", delete=False) as tf:
+                  plistlib.dump(pl, tf, fmt=plistlib.FMT_XML)
+                  tmp_plist = tf.name
+              try:
+                  subprocess.run(
+                      ["security", "cms", "-S", "-k", KEYCHAIN, "-N", IDENTITY, "-i", tmp_plist, "-o", profile],
+                      check=True,
+                  )
+              finally:
+                  os.unlink(tmp_plist)
+
+              verify_pl = plistlib.loads(subprocess.check_output(["security", "cms", "-D", "-i", profile]))
+              print(f"{os.path.basename(profile)}: {old_exp} -> {verify_pl.get('ExpirationDate')}")
+          EOF
+
       - name: Build Telegram.ipa with Make.py
         working-directory: upstream
         run: |
