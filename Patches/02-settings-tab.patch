@@ -1,0 +1,142 @@
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
+@@ -202,6 +202,7 @@
+     case stars
+     case ton
+     case wallet
++    case fgram
+ }
+ 
+ enum PeerInfoReportType {
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift
+@@ -15,12 +15,14 @@
+ import WalletContext
+ import NewsFeedSupport
+ import PeerInfoData
++import FgramUI
+ 
+ enum SettingsSection: Int, CaseIterable {
+     case edit
+     case phone
+     case accounts
+     case myProfile
++    case fgram
+     case wallet
+     case proxy
+     case apps
+@@ -154,6 +156,9 @@
+         items[.myProfile]!.append(PeerInfoScreenDisclosureItem(id: 0, text: presentationData.strings.Settings_MyProfile, icon: PresentationResourcesSettings.myProfile, action: {
+             interaction.openSettings(.profile)
+         }))
++        items[.fgram]!.append(PeerInfoScreenDisclosureItem(id: 0, label: .text("13.5"), text: "Fgram", icon: FgramIcons.settingsRowIcon(), action: {
++            interaction.openSettings(.fgram)
++        }))
+         
+         if WalletConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 }).isAvailable {
+             let balanceText: NSAttributedString
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift
+@@ -18,6 +18,7 @@
+ import InstantPageCache
+ import WalletContext
+ import UndoUI
++import FgramUI
+ 
+ extension PeerInfoScreenNode {
+     func openSettings(section: PeerInfoSettingsSection) {
+@@ -56,6 +57,15 @@
+             self.controller?.openAvatarForEditing()
+         case .edit:
+             self.performNavigationButtonAction?(.edit, nil, nil)
++        case .fgram:
++            var title = "Fgram"
++            var handle = "@fgram"
++            if case let .user(user) = self.data?.peer {
++                let fullName = [user.firstName, user.lastName].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
++                if !fullName.isEmpty { title = fullName }
++                if let username = user.addressName, !username.isEmpty { handle = "@\(username)" }
++            }
++            push(FgramSettingsController(accountTitle: title, accountHandle: handle))
+         case .proxy:
+             self.controller?.push(proxySettingsController(context: self.context))
+         case .profile:
+--- a/submodules/TelegramUI/Components/Settings/SettingsModel/Sources/SettingsRows.swift
++++ b/submodules/TelegramUI/Components/Settings/SettingsModel/Sources/SettingsRows.swift
+@@ -7,6 +7,7 @@
+     case phone
+     case accounts
+     case myProfile
++    case fgram
+     case wallet
+     case proxy
+     case apps
+@@ -107,6 +108,7 @@
+     case account(SettingsAccount)
+     case addAccount
+     case myProfile
++    case fgram
+     /// Money: the balance as its label above 0.01 TON; the NEW pill after its title always.
+     case wallet(showsBalance: Bool)
+     case proxy(SettingsProxyState)
+@@ -195,6 +197,7 @@
+         rows[.accounts] = f.otherAccounts.map(SettingsRow.account) + [.addAccount]
+     }
+     rows[.myProfile] = [.myProfile]
++    rows[.fgram] = [.fgram]
+     if f.walletAvailable {
+         rows[.wallet] = [.wallet(showsBalance: (f.walletBalanceNano ?? 0) > settingsWalletBalanceThreshold)]
+     }
+--- a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift
+@@ -20,6 +20,7 @@
+ import UndoUI
+ import PeerNameColorScreen
+ import SettingsModel
++import FgramUI
+ 
+ /// Where a Settings row (or one of its actions) goes: today's `PeerInfoSettingsSection` (`PeerInfoScreen.swift`), for
+ /// the Settings tab.
+@@ -61,6 +62,7 @@
+     case stars
+     case ton
+     case wallet
++    case fgram
+ }
+ 
+ /// Today's Settings destinations (`PeerInfoScreenSettingsActions.swift`'s `openSettings(section:)`, ported to the Settings
+@@ -126,6 +128,15 @@
+             self.openAvatarForEditing()
+         case .edit:
+             self.activateEdit()
++        case .fgram:
++            var title = "Fgram"
++            var handle = "@fgram"
++            if case let .user(user) = self.currentData?.peer {
++                let fullName = [user.firstName, user.lastName].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
++                if !fullName.isEmpty { title = fullName }
++                if let username = user.addressName, !username.isEmpty { handle = "@\(username)" }
++            }
++            self.push(FgramSettingsController(accountTitle: title, accountHandle: handle))
+         case .proxy:
+             self.push(proxySettingsController(context: context))
+         case .profile:
+--- a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsRowViews.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsRowViews.swift
+@@ -14,6 +14,7 @@
+ import WalletContext
+ import NewsFeedSupport
+ import DeviceAccess
++import FgramUI
+ 
+ /// What a Settings row's tap does (today's `PeerInfoInteraction` calls from `PeerInfoSettingsItems.swift`).
+ enum SettingsRowAction {
+@@ -167,6 +168,8 @@
+                     cardRows.append(ProfileScreenComponent.disclosureRow(id: id, icon: botIcons[bot.peer.id] ?? UIImage(), title: bot.shortName, value: .none, titleBadge: titleBadge, rowsContext: c, contents: &contents))
+                 case .myProfile:
+                     cardRows.append(disclosure("myProfile", icon: PresentationResourcesSettings.myProfile, title: strings.Settings_MyProfile, destination: .profile))
++                case .fgram:
++                    cardRows.append(disclosure("fgram", icon: FgramIcons.settingsRowIcon(), title: "Fgram", value: .text("13.5"), destination: .fgram))
+                 case let .wallet(showsBalance):
+                     let value: ProfileDisclosureRowContent.Value
+                     if showsBalance, let balance = data.globalSettings?.walletBalance {

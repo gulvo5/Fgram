@@ -1,0 +1,175 @@
+name: Build Fgram IPA (Telegram-iOS 13.5)
+
+on:
+  workflow_dispatch:
+    inputs:
+      configuration:
+        description: Bazel build configuration
+        required: true
+        default: release_arm64
+        type: choice
+        options:
+          - release_arm64
+          - debug_arm64
+      build_number:
+        description: Build number
+        required: true
+        default: "1001"
+      override_xcode_version:
+        description: Pass --overrideXcodeVersion when runner Xcode differs from versions.json
+        required: true
+        default: true
+        type: boolean
+      publish_to_pi:
+        description: Push built Full IPA to personal Pi server (requires FGRAM_SERVER_URL & FGRAM_UPLOAD_API_KEY secrets)
+        required: true
+        default: false
+        type: boolean
+      publish_release:
+        description: Publish Full & Lite IPAs to a GitHub Release (enables Pi pull-sync & direct download)
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    runs-on: xcode-27
+    timeout-minutes: 360
+
+    steps:
+      - name: Maximize free disk space & select Xcode 27.1
+        run: |
+          df -h
+          sudo xcode-select -s /Applications/Xcode_27.1.app/Contents/Developer || true
+          xcode-select -p
+          sudo rm -rf /Applications/Xcode_27.0.app /Applications/Xcode_27.2.app /Applications/Xcode_27.3_Release_Candidate.app || true
+          xcrun simctl delete all || true
+          rm -rf "$HOME/Library/Developer/CoreSimulator/Caches" || true
+          rm -rf "/Users/runner/hostedtoolcache/Android" "$HOME/Library/Android" || true
+          brew cleanup -s || true
+          df -h
+
+      - name: Checkout Fgram overlay
+        uses: actions/checkout@v4
+        with:
+          path: fgram
+
+      - name: Read upstream ref from config/upstream.json
+        id: upstream
+        run: |
+          REF=$(python3 -c "import json; print(json.load(open('fgram/config/upstream.json'))['ref'])")
+          VER=$(python3 -c "import json; print(json.load(open('fgram/config/upstream.json'))['appVersion'])")
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout Telegram-iOS (${{ steps.upstream.outputs.ref }})
+        uses: actions/checkout@v4
+        with:
+          repository: TelegramMessenger/Telegram-iOS
+          ref: ${{ steps.upstream.outputs.ref }}
+          fetch-depth: 1
+          submodules: recursive
+          path: upstream
+
+      - name: Restore Bazel disk cache
+        uses: actions/cache@v4
+        with:
+          path: ~/telegram-bazel-cache
+          key: bazel-${{ runner.os }}-${{ inputs.configuration }}-${{ steps.upstream.outputs.ref }}-${{ hashFiles('fgram/Fgram/**', 'fgram/Patches/**') }}
+          restore-keys: |
+            bazel-${{ runner.os }}-${{ inputs.configuration }}-${{ steps.upstream.outputs.ref }}-
+            bazel-${{ runner.os }}-${{ inputs.configuration }}-
+
+      - name: Prepare build configuration
+        env:
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+          TG_BUNDLE_ID: ${{ secrets.TG_BUNDLE_ID }}
+          TG_TEAM_ID: ${{ secrets.TG_TEAM_ID }}
+        run: |
+          python3 - << 'EOF'
+          import json, os
+          from pathlib import Path
+          cfg = json.loads(Path("fgram/config/build-config.json").read_text(encoding="utf-8"))
+          cfg["api_id"] = os.environ.get("TG_API_ID") or "8"
+          cfg["api_hash"] = os.environ.get("TG_API_HASH") or "7245de8e747a0d6fbe11f7cc14fcc0bb"
+          if os.environ.get("TG_BUNDLE_ID"):
+              cfg["bundle_id"] = os.environ["TG_BUNDLE_ID"]
+          if os.environ.get("TG_TEAM_ID"):
+              cfg["team_id"] = os.environ["TG_TEAM_ID"]
+          Path("upstream/build-system/fgram-configuration.json").write_text(
+              json.dumps(cfg, indent=2), encoding="utf-8"
+          )
+          EOF
+
+      - name: Apply Fgram overlay & patches
+        run: |
+          python3 fgram/Scripts/apply_overlay.py \
+            --repo-root "$PWD/fgram" \
+            --upstream "$PWD/upstream"
+
+      - name: Import fake-codesigning certificates into temporary keychain
+        working-directory: upstream
+        run: |
+          python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
+
+      - name: Build Telegram.ipa with Make.py
+        working-directory: upstream
+        run: |
+          EXTRA_ARGS=""
+          if [ "${{ inputs.override_xcode_version }}" = "true" ]; then
+            EXTRA_ARGS="--overrideXcodeVersion"
+          fi
+          mkdir -p "$HOME/telegram-bazel-cache" "$PWD/../artifacts"
+          python3 -u build-system/Make/Make.py \
+            --cacheDir="$HOME/telegram-bazel-cache" \
+            $EXTRA_ARGS \
+            build \
+            --configurationPath=build-system/fgram-configuration.json \
+            --codesigningInformationPath=build-system/fake-codesigning \
+            --configuration="${{ inputs.configuration }}" \
+            --buildNumber="${{ inputs.build_number }}" \
+            --outputBuildArtifactsPath="$PWD/../artifacts"
+
+      - name: Package Full & Lite IPA variants
+        run: |
+          python3 fgram/Scripts/make_ipa_variants.py \
+            --input-ipa "$PWD/artifacts/Telegram.ipa" \
+            --out-dir "$PWD/dist" \
+            --version "${{ steps.upstream.outputs.version }}"
+
+      - name: Upload Fgram IPA artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: fgram-ipa-${{ steps.upstream.outputs.version }}-b${{ inputs.build_number }}
+          path: dist/*.ipa
+
+      - name: Create GitHub Release with Full & Lite IPAs
+        if: ${{ inputs.publish_release }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v${{ steps.upstream.outputs.version }}-b${{ inputs.build_number }}"
+          TITLE="Fgram ${{ steps.upstream.outputs.version }} (build ${{ inputs.build_number }})"
+          gh release delete "$TAG" --yes 2>/dev/null || true
+          gh release create "$TAG" dist/*.ipa \
+            --title "$TITLE" \
+            --notes "Monochrome Fgram build on Telegram-iOS ${{ steps.upstream.outputs.version }} (Full & Lite .ipa)"
+
+      - name: Push to personal Pi update server (optional)
+        if: ${{ inputs.publish_to_pi && secrets.FGRAM_SERVER_URL != '' && secrets.FGRAM_UPLOAD_API_KEY != '' }}
+        env:
+          FGRAM_SERVER_URL: ${{ secrets.FGRAM_SERVER_URL }}
+          FGRAM_UPLOAD_API_KEY: ${{ secrets.FGRAM_UPLOAD_API_KEY }}
+        run: |
+          python3 fgram/Server/push_release.py \
+            --server "$FGRAM_SERVER_URL" \
+            --key "$FGRAM_UPLOAD_API_KEY" \
+            --ipa "$PWD/dist/Fgram-${{ steps.upstream.outputs.version }}-Full.ipa" \
+            --version "${{ steps.upstream.outputs.version }}" \
+            --build "${{ inputs.build_number }}" \
+            --variant full \
+            --changelog "Fgram ${{ steps.upstream.outputs.version }} (build ${{ inputs.build_number }})"

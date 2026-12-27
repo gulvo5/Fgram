@@ -1,0 +1,229 @@
+--- a/submodules/TelegramCore/BUILD
++++ b/submodules/TelegramCore/BUILD
+@@ -20,6 +20,7 @@
+         "//submodules/TelegramCore/SyncCore:LeanSyncCoreC",
+         "//submodules/TelegramApi:TelegramApi",
+         "//submodules/MtProtoKit:MtProtoKit",
++        "//submodules/Fgram:FgramCore",
+         "//submodules/MediaPreuploadRegistry:MediaPreuploadRegistry",
+         "//submodules/WebProxyTransport:WebProxyTransport",
+         "//submodules/SSignalKit/SwiftSignalKit:SwiftSignalKit",
+--- a/submodules/TelegramCore/Sources/State/ManagedAccountPresence.swift
++++ b/submodules/TelegramCore/Sources/State/ManagedAccountPresence.swift
+@@ -3,6 +3,7 @@
+ import Postbox
+ import SwiftSignalKit
+ import MtProtoKit
++import FgramCore
+ 
+ private typealias SignalKitTimer = SwiftSignalKit.Timer
+ 
+@@ -17,6 +18,7 @@
+     private var onlineTimer: SignalKitTimer?
+     
+     private var wasOnline: Bool = false
++    private var settingsObserver: NSObjectProtocol?
+     
+     init(queue: Queue, shouldKeepOnlinePresence: Signal<Bool, NoError>, network: Network) {
+         self.queue = queue
+@@ -33,18 +35,31 @@
+                 self.updatePresence(value)
+             }
+         })
++        
++        let queue = self.queue
++        self.settingsObserver = NotificationCenter.default.addObserver(forName: FgramSettingsStore.didChangeNotification, object: nil, queue: nil) { [weak self] _ in
++            queue.async {
++                guard let strongSelf = self else { return }
++                strongSelf.updatePresence(strongSelf.wasOnline)
++            }
++        }
+     }
+     
+     deinit {
+         assert(self.queue.isCurrent())
++        if let observer = self.settingsObserver {
++            NotificationCenter.default.removeObserver(observer)
++        }
+         self.shouldKeepOnlinePresenceDisposable?.dispose()
+         self.currentRequestDisposable.dispose()
+         self.onlineTimer?.invalidate()
+     }
+     
+     private func updatePresence(_ isOnline: Bool) {
++        let ghost = FgramSettingsStore.shared.current().ghost
++        let effectiveOnline = ghost.hideOnlineStatus ? false : (ghost.alwaysOnline ? true : isOnline)
+         let request: Signal<Api.Bool, MTRpcError>
+-        if isOnline {
++        if effectiveOnline {
+             let timer = SignalKitTimer(timeout: 30.0, repeat: false, completion: { [weak self] in
+                 guard let strongSelf = self else {
+                     return
+--- a/submodules/TelegramCore/Sources/State/ManagedLocalInputActivities.swift
++++ b/submodules/TelegramCore/Sources/State/ManagedLocalInputActivities.swift
+@@ -3,6 +3,7 @@
+ import SwiftSignalKit
+ internal import TelegramApi
+ import MtProtoKit
++import FgramCore
+ 
+ 
+ public struct PeerActivitySpace: Hashable {
+@@ -141,7 +142,55 @@
+     }
+ }
+ 
++private func fgramShouldSuppressActivity(_ activity: PeerInputActivity?) -> Bool {
++    let ghost = FgramSettingsStore.shared.current().ghost
++    guard let activity = activity else {
++        return false
++    }
++    switch activity {
++    case .typingText:
++        return ghost.hideTyping
++    case .recordingVoice:
++        return ghost.hideRecordingVoice
++    case .uploadingVideo:
++        return ghost.hideUploadingVideo || ghost.hideRecordingVideo
++    case .uploadingPhoto:
++        return ghost.hideUploadingPhoto
++    case .uploadingFile:
++        return ghost.hideUploadingFile
++    case .playingGame:
++        return ghost.hidePlayingGame
++    case .recordingInstantVideo:
++        return ghost.hideRecordingVideoNote
++    case .uploadingInstantVideo:
++        return ghost.hideUploadingVideoNote
++    case .speakingInGroupCall, .choosingSticker, .interactingWithEmoji, .seeingEmojiInteraction:
++        return false
++    }
++}
++
++private func fgramShouldSuppressApiAction(_ action: Api.SendMessageAction) -> Bool {
++    let ghost = FgramSettingsStore.shared.current().ghost
++    switch action {
++    case .sendMessageRecordVideoAction:
++        return ghost.hideRecordingVideo
++    case .sendMessageGeoLocationAction:
++        return ghost.hideChoosingLocation
++    case .sendMessageChooseContactAction:
++        return ghost.hideChoosingContact
++    default:
++        return false
++    }
++}
++
+ private func requestActivity(postbox: Postbox, network: Network, accountPeerId: PeerId, peerId: PeerId, threadId: Int64?, activity: PeerInputActivity?) -> Signal<Void, NoError> {
++    if fgramShouldSuppressActivity(activity) {
++        return .complete()
++    }
++    let apiAction = actionFromActivity(activity)
++    if fgramShouldSuppressApiAction(apiAction) {
++        return .complete()
++    }
+     return postbox.transaction { transaction -> Signal<Void, NoError> in
+         if let peer = transaction.getPeer(peerId) {
+             if peerId == accountPeerId {
+@@ -181,7 +230,7 @@
+                 if topMessageId != nil {
+                     flags |= 1 << 0
+                 }
+-                return network.request(Api.functions.messages.setTyping(flags: flags, peer: inputPeer, topMsgId: topMessageId, action: actionFromActivity(activity)))
++                return network.request(Api.functions.messages.setTyping(flags: flags, peer: inputPeer, topMsgId: topMessageId, action: apiAction))
+                 |> `catch` { _ -> Signal<Api.Bool, NoError> in
+                     return .single(.boolFalse)
+                 }
+--- a/submodules/TelegramCore/Sources/State/SynchronizePeerReadState.swift
++++ b/submodules/TelegramCore/Sources/State/SynchronizePeerReadState.swift
+@@ -2,6 +2,7 @@
+ import Postbox
+ internal import TelegramApi
+ import SwiftSignalKit
++import FgramCore
+ 
+ 
+ private enum PeerReadStateMarker: Equatable {
+@@ -282,6 +283,9 @@
+ }
+ 
+ private func pushPeerReadState(network: Network, postbox: Postbox, stateManager: AccountStateManager, peerId: PeerId, readState: PeerReadState) -> Signal<PeerReadState, PeerReadStateValidationError> {
++    if FgramSettingsStore.shared.current().ghost.hideReadMessages {
++        return .single(readState)
++    }
+     if peerId.namespace == Namespaces.Peer.SecretChat {
+         // Decide whether a request is needed before looking the peer up: inputSecretChat fails
+         // with .retry when the peer is not a TelegramSecretChat, which would respin an operation
+--- a/submodules/TelegramCore/Sources/State/Core/SyncCoreReadStateExecutors.swift
++++ b/submodules/TelegramCore/Sources/State/Core/SyncCoreReadStateExecutors.swift
+@@ -3,6 +3,7 @@
+ import SwiftSignalKit
+ internal import TelegramApi
+ import MtProtoKit
++import FgramCore
+ 
+ // The read state's machine's executors on the core path (M6a, `docs/state-sync.md`, "The core path"). A slot is a chat
+ // (Postbox's synchronize-read-state table: a push of the local read state, or a validation) or a thread of one (a forum
+@@ -139,6 +140,9 @@
+             return .single(.pushed(content: SyncCoreReadStateAnswerBox(.nothing)))
+         }
+         let pushed = SyncCoreReadStateAnswerBox(.pushed(namespace: namespace, state: readState))
++        if FgramSettingsStore.shared.current().ghost.hideReadMessages {
++            return .single(.pushed(content: pushed))
++        }
+         let sent: Signal<Void, SyncCoreRequestError>
+         if peerId.namespace == Namespaces.Peer.SecretChat {
+             // A read date of zero (nothing read yet, or a push no read accompanied) is not one the server takes
+@@ -279,6 +283,9 @@
+ /// `messages.readDiscussion` otherwise (`PendingThreadReads.swift`). A chat or sub-peer that is not stored or cannot be
+ /// named is a definite answer (the old path drops it, logged).
+ private func syncCoreThreadReadPush(postbox: Postbox, network: Network, peerId: PeerId, threadId: Int64, maxId: Int32) -> Signal<SyncCoreReadStateAnswer, NoError> {
++    if FgramSettingsStore.shared.current().ghost.hideReadMessages {
++        return .single(.pushed(content: SyncCoreReadStateAnswerBox(.threadPushed(maxId: maxId))))
++    }
+     return postbox.transaction { transaction -> SyncCoreThreadReadRequest? in
+         guard let peer = transaction.getPeer(peerId), let inputPeer = apiInputPeer(peer) else {
+             return nil
+--- a/submodules/TelegramCore/Sources/State/ManagedConsumePersonalMessagesActions.swift
++++ b/submodules/TelegramCore/Sources/State/ManagedConsumePersonalMessagesActions.swift
+@@ -1,6 +1,7 @@
+ import Foundation
+ import Postbox
+ import SwiftSignalKit
++import FgramCore
+ internal import TelegramApi
+ import MtProtoKit
+ import CryptoUtils
+@@ -223,6 +224,12 @@
+ }
+ 
+ private func synchronizeConsumeMessageContents(transaction: Transaction, postbox: Postbox, network: Network, stateManager: AccountStateManager, id: MessageId) -> Signal<Void, NoError> {
++    if FgramSettingsStore.shared.current().ghost.hideReadMessages {
++        return postbox.transaction { transaction -> Void in
++            acknowledgeMessageCounterRead(transaction: transaction, id: id)
++            transaction.setPendingMessageAction(type: .consumeUnseenPersonalMessage, id: id, action: nil)
++        }
++    }
+     if id.peerId.namespace == Namespaces.Peer.CloudUser || id.peerId.namespace == Namespaces.Peer.CloudGroup {
+         return requestRetryingTransientErrors(network.request(Api.functions.messages.readMessageContents(id: [id.id])), logTag: "ConsumePersonalMessagesActions", describe: { "messages.readMessageContents" })
+             |> map(Optional.init)
+--- a/submodules/TelegramCore/Sources/State/ManagedSynchronizeViewStoriesOperations.swift
++++ b/submodules/TelegramCore/Sources/State/ManagedSynchronizeViewStoriesOperations.swift
+@@ -3,6 +3,7 @@
+ import SwiftSignalKit
+ internal import TelegramApi
+ import MtProtoKit
++import FgramCore
+ 
+ private final class ManagedSynchronizeViewStoriesOperationsHelper {
+     /// The running entry of each peer, by its merged index, and its run.
+@@ -133,6 +134,9 @@
+ }
+ 
+ private func pushStoriesAreSeen(postbox: Postbox, network: Network, stateManager: AccountStateManager, peer: Peer, operation: SynchronizeViewStoriesOperation, once: SyncCoreOutboxAttempt? = nil) -> Signal<Void, NoError> {
++    if FgramSettingsStore.shared.current().ghost.hideStoryViews {
++        return .complete()
++    }
+     guard let inputPeer = apiInputPeer(peer) else {
+         return .complete()
+     }

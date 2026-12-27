@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-27T10:00:00Z",
+  "plugins": [
+    {
+      "id": "quick-format",
+      "name": "Quick Format",
+      "version": "1.0.0",
+      "author": "Fgram",
+      "description": "Автоматически заменяет -- на тире и очищает лишние пробелы перед отправкой.",
+      "category": "Сообщения",
+      "file": "quick_format.js",
+      "sha256": "dea0efdb3df7e1529170c9743edda6fdaef4f79c698eeb35608cff5100ff9385",
+      "permissions": [
+        "messages.write",
+        "storage"
+      ]
+    }
+  ]
+}

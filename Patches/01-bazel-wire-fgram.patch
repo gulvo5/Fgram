@@ -1,0 +1,50 @@
+--- a/Telegram/BUILD
++++ b/Telegram/BUILD
+@@ -1803,11 +1803,11 @@
+     <key>CFBundleDevelopmentRegion</key>
+     <string>en</string>
+     <key>CFBundleDisplayName</key>
+-    <string>Telegram</string>
++    <string>Fgram</string>
+     <key>CFBundleIdentifier</key>
+     <string>{telegram_bundle_id}</string>
+     <key>CFBundleName</key>
+-    <string>Telegram</string>
++    <string>Fgram</string>
+     <key>CFBundlePackageType</key>
+     <string>APPL</string>
+     <key>CFBundleSignature</key>
+--- a/submodules/TelegramUI/BUILD
++++ b/submodules/TelegramUI/BUILD
+@@ -230,6 +230,9 @@
+         "//third-party/opus:opus",
+         "//submodules/ShareItems:ShareItems",
+         "//submodules/ShareItems/Impl:ShareItemsImpl",
++        "//submodules/Fgram:FgramCore",
++        "//submodules/Fgram:FgramPluginEngine",
++        "//submodules/Fgram:FgramUI",
+         "//submodules/SettingsUI:SettingsUI",
+         "//submodules/UrlHandling:UrlHandling",
+         "//submodules/HexColor:HexColor",
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/BUILD
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/BUILD
+@@ -103,6 +103,8 @@
+         "//submodules/SearchBarNode",
+         "//submodules/SearchUI",
+         "//submodules/TelegramUI/Components/SendInviteLinkScreen",
++        "//submodules/Fgram:FgramCore",
++        "//submodules/Fgram:FgramUI",
+         "//submodules/SettingsUI",
+         "//submodules/TelegramUI/Components/ShareWithPeersScreen",
+         "//submodules/StatisticsUI",
+--- a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/BUILD
++++ b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/BUILD
+@@ -62,6 +62,8 @@
+         "//submodules/PassportUI",
+         "//submodules/PasswordSetupUI",
+         "//submodules/InstantPageCache",
++        "//submodules/Fgram:FgramCore",
++        "//submodules/Fgram:FgramUI",
+         "//submodules/TelegramUI/Components/Settings/SettingsModel",
+         "//submodules/TelegramUI/Components/MessageWidget/MessageWidget",
+         "//submodules/TelegramUI/Components/MessageWidget/MessageWidgetStorage",

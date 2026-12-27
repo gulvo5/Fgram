@@ -1,0 +1,743 @@
+diff --git a/submodules/TelegramStringFormatting/BUILD b/submodules/TelegramStringFormatting/BUILD
+index b89c4f3..c43d911 100644
+--- a/submodules/TelegramStringFormatting/BUILD
++++ b/submodules/TelegramStringFormatting/BUILD
+@@ -21,6 +21,7 @@ swift_library(
+         "//submodules/TelegramUIPreferences:TelegramUIPreferences",
+         "//submodules/TelegramPresentationData:TelegramPresentationData",
+         "//submodules/AppBundle:AppBundle",
++        "//submodules/Fgram:FgramCore",
+     ],
+     visibility = [
+         "//visibility:public",
+diff --git a/submodules/TelegramStringFormatting/Sources/PresenceStrings.swift b/submodules/TelegramStringFormatting/Sources/PresenceStrings.swift
+index 9dffeb1..ff8cc50 100644
+--- a/submodules/TelegramStringFormatting/Sources/PresenceStrings.swift
++++ b/submodules/TelegramStringFormatting/Sources/PresenceStrings.swift
+@@ -2,6 +2,7 @@ import Foundation
+ import TelegramCore
+ import TelegramPresentationData
+ import TextFormat
++import FgramCore
+ 
+ public func stringForTimestamp(day: Int32, month: Int32, year: Int32, dateTimeFormat: PresentationDateTimeFormat) -> String {
+     let separator = dateTimeFormat.dateSeparator
+@@ -571,27 +572,52 @@ public func stringForStoryActivityTimestamp(strings: PresentationStrings, dateTi
+     }
+ }
+ 
++private func fgramExactTimeWithSeconds(hours: Int32, minutes: Int32, seconds: Int32, dateTimeFormat: PresentationDateTimeFormat) -> String {
++    switch dateTimeFormat.timeFormat {
++    case .regular:
++        let period = hours >= 12 ? "PM" : "AM"
++        let rawHour = hours % 12
++        let hour12 = rawHour == 0 ? 12 : rawHour
++        return String(format: "%d:%02d:%02d %@", hour12, minutes, seconds, period)
++    case .military:
++        return String(format: "%02d:%02d:%02d", hours, minutes, seconds)
++    }
++}
++
+ public func stringAndActivityForUserPresence(strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat, presence: EnginePeer.Presence, relativeTo timestamp: Int32, expanded: Bool = false) -> (String, Bool) {
++    let showExactLastSeen = FgramSettingsStore.shared.current().profiles.showExactLastSeen
+     switch presence.status {
+     case let .present(statusTimestamp):
+         if statusTimestamp >= timestamp {
+             return (strings.Presence_online, true)
+         } else {
++            var t: time_t = time_t(statusTimestamp)
++            var timeinfo: tm = tm()
++            localtime_r(&t, &timeinfo)
++
++            var now: time_t = time_t(timestamp)
++            var timeinfoNow: tm = tm()
++            localtime_r(&now, &timeinfoNow)
++
+             let difference = timestamp - statusTimestamp
++            if showExactLastSeen {
++                let exactTime = fgramExactTimeWithSeconds(hours: timeinfo.tm_hour, minutes: timeinfo.tm_min, seconds: timeinfo.tm_sec, dateTimeFormat: dateTimeFormat)
++                if difference < 60 {
++                    return ("\(strings.LastSeen_JustNow) (\(exactTime))", false)
++                } else if timeinfo.tm_year == timeinfoNow.tm_year && timeinfo.tm_yday == timeinfoNow.tm_yday {
++                    return (strings.LastSeen_TodayAt(exactTime).string, false)
++                } else if timeinfo.tm_year == timeinfoNow.tm_year && timeinfo.tm_yday - timeinfoNow.tm_yday == -1 {
++                    return (strings.LastSeen_YesterdayAt(exactTime).string, false)
++                } else {
++                    return ("\(strings.LastSeen_AtDate(stringForTimestamp(day: timeinfo.tm_mday, month: timeinfo.tm_mon + 1, year: timeinfo.tm_year, dateTimeFormat: dateTimeFormat)).string), \(exactTime)", false)
++                }
++            }
+             if difference < 60 {
+                 return (strings.LastSeen_JustNow, false)
+             } else if difference < 60 * 60 && !expanded {
+                 let minutes = difference / 60
+                 return (strings.LastSeen_MinutesAgo(minutes), false)
+             } else {
+-                var t: time_t = time_t(statusTimestamp)
+-                var timeinfo: tm = tm()
+-                localtime_r(&t, &timeinfo)
+-                
+-                var now: time_t = time_t(timestamp)
+-                var timeinfoNow: tm = tm()
+-                localtime_r(&now, &timeinfoNow)
+-                
+                 if timeinfo.tm_year != timeinfoNow.tm_year {
+                     return (strings.LastSeen_AtDate(stringForTimestamp(day: timeinfo.tm_mday, month: timeinfo.tm_mon + 1, year: timeinfo.tm_year, dateTimeFormat: dateTimeFormat)).string, false)
+                 }
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoData/BUILD b/submodules/TelegramUI/Components/PeerInfo/PeerInfoData/BUILD
+index bb64192..c443cfd 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoData/BUILD
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoData/BUILD
+@@ -27,6 +27,7 @@ swift_library(
+         "//submodules/WebUI",
+         "//submodules/WalletContext",
+         "//submodules/TemporaryCachedPeerDataManager",
++        "//submodules/Fgram:FgramCore",
+     ],
+     visibility = [
+         "//visibility:public",
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoData/Sources/PeerInfoData.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoData/Sources/PeerInfoData.swift
+index 31b6b81..9f7a660 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoData/Sources/PeerInfoData.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoData/Sources/PeerInfoData.swift
+@@ -16,6 +16,7 @@ import PhotoResources
+ import PeerInfoPaneNode
+ import WebUI
+ import WalletContext
++import FgramCore
+ 
+ public enum PeerInfoUpdatingAvatar {
+     case none
+@@ -463,6 +464,7 @@ public final class PeerInfoScreenData {
+     /// Set for a bot listed in `agent_bot_ids`: the provider keys its profile shows.
+     public let agentSettingsContext: AgentSettingsContext?
+     public let agentState: AgentSettingsContext.State?
++    public let chatCreationTimestamp: Int32?
+     
+     public let _isContact: Bool
+     public var forceIsContact: Bool = false
+@@ -525,7 +527,8 @@ public final class PeerInfoScreenData {
+         sharedMediaPeer: EnginePeer? = nil,
+         walletBalance: Int64? = nil,
+         agentSettingsContext: AgentSettingsContext? = nil,
+-        agentState: AgentSettingsContext.State? = nil
++        agentState: AgentSettingsContext.State? = nil,
++        chatCreationTimestamp: Int32? = nil
+     ) {
+         self.peer = peer
+         self.chatPeer = chatPeer
+@@ -577,6 +580,7 @@ public final class PeerInfoScreenData {
+         self.sharedMediaPeer = sharedMediaPeer
+         self.agentSettingsContext = agentSettingsContext
+         self.agentState = agentState
++        self.chatCreationTimestamp = chatCreationTimestamp
+     }
+ }
+ 
+@@ -1125,6 +1129,30 @@ public func peerInfoScreenSettingsData(context: AccountContext, peerId: EnginePe
+     }
+ }
+ 
++private func peerInfoEarliestChatMessageTimestamp(context: AccountContext, peerId: EnginePeer.Id) -> Signal<Int32?, NoError> {
++    if !FgramSettingsStore.shared.current().profiles.showChatCreationDate {
++        return .single(nil)
++    }
++    return context.account.postbox.aroundMessageHistoryViewForLocation(
++        .peer(peerId: peerId, threadId: nil),
++        anchor: .lowerBound,
++        ignoreMessagesInTimestampRange: nil,
++        ignoreMessageIds: Set(),
++        count: 1,
++        clipHoles: false,
++        fixedCombinedReadStates: nil,
++        topTaggedMessageIdNamespaces: Set(),
++        tag: nil,
++        appendMessagesFromTheSameGroup: false,
++        namespaces: .not(Namespaces.Message.allNonRegular),
++        orderStatistics: []
++    )
++    |> take(1)
++    |> map { view, _, _ -> Int32? in
++        return view.entries.first?.message.timestamp
++    }
++}
++
+ private func peerInfoFirstWelcomeMessageText(context: AccountContext, peerId: EnginePeer.Id) -> Signal<String?, NoError> {
+     return context.account.viewTracker.welcomeMessagesViewForLocation(peerId: peerId)
+     |> map { view, _, _ -> String? in
+@@ -1624,7 +1652,7 @@ public func peerInfoScreenData(
+                 var availablePanes = availablePanes
+                 if isMyProfile {
+                     availablePanes?.insert(.stories, at: 0)
+-                    if availablePanes != nil, profileGiftsContext != nil, let cachedData = peerView.cachedData as? CachedUserData {
++                    if !FgramSettingsStore.shared.current().profiles.hideGiftsTab, availablePanes != nil, profileGiftsContext != nil, let cachedData = peerView.cachedData as? CachedUserData {
+                         if let starGiftsCount = cachedData.starGiftsCount, starGiftsCount > 0 {
+                             availablePanes?.insert(.gifts, at: 1)
+                         }
+@@ -1637,7 +1665,7 @@ public func peerInfoScreenData(
+                         availablePanes?.insert(.stories, at: 0)
+                     }
+                     
+-                    if availablePanes != nil, profileGiftsContext != nil, let cachedData = peerView.cachedData as? CachedUserData, peerView.peerId != context.account.peerId {
++                    if !FgramSettingsStore.shared.current().profiles.hideGiftsTab, availablePanes != nil, profileGiftsContext != nil, let cachedData = peerView.cachedData as? CachedUserData, peerView.peerId != context.account.peerId {
+                         if let starGiftsCount = cachedData.starGiftsCount, starGiftsCount > 0 {
+                             availablePanes?.insert(.gifts, at: hasStories ? 1 : 0)
+                         }
+@@ -1751,8 +1779,8 @@ public func peerInfoScreenData(
+                     linkedCommunityData = .single(nil)
+                 }
+                 
+-                return combineLatest(linkedCommunityData, sharedMediaPeer)
+-                |> map { linkedCommunityData, sharedMediaPeer -> PeerInfoScreenData in
++                return combineLatest(linkedCommunityData, sharedMediaPeer, peerInfoEarliestChatMessageTimestamp(context: context, peerId: peerId))
++                |> map { linkedCommunityData, sharedMediaPeer, earliestChatTimestamp -> PeerInfoScreenData in
+                     var effectiveStatus = status
+                     if let linkedPeer = linkedCommunityData?.cachedData?.linkedPeers.first(where: { $0.peerId == userPeerId }), linkedPeer.visible == false, let status = effectiveStatus {
+                         effectiveStatus = peerInfoStatusWithHiddenCommunityPrefix(status, strings: strings)
+@@ -1808,7 +1836,8 @@ public func peerInfoScreenData(
+                         sharedMediaPeer: sharedMediaPeer,
+                         walletBalance: walletBalance,
+                         agentSettingsContext: agentSettingsContext,
+-                        agentState: agentState
++                        agentState: agentState,
++                        chatCreationTimestamp: earliestChatTimestamp
+                     )
+                 }
+             }
+@@ -1983,7 +2012,7 @@ public func peerInfoScreenData(
+                         }
+                     }
+                     
+-                    if availablePanes != nil, let cachedData = peerView.cachedData as? CachedChannelData {
++                    if !FgramSettingsStore.shared.current().profiles.hideGiftsTab, availablePanes != nil, let cachedData = peerView.cachedData as? CachedChannelData {
+                         if (cachedData.starGiftsCount ?? 0) > 0 || (profileGiftsState.count ?? 0) > 0 || forceHasGifts {
+                             availablePanes?.insert(.gifts, at: hasStories ? 1 : 0)
+                         }
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
+index e0f1b15..6f3e7ea 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
+@@ -27,6 +27,7 @@ import AnimationCache
+ import MultiAnimationRenderer
+ import ComponentDisplayAdapters
+ import ChatTitleView
++import FgramCore
+ import AppBundle
+ import AvatarVideoNode
+ import PeerInfoVisualMediaPaneNode
+@@ -1314,11 +1315,21 @@ final class PeerInfoHeaderNode: ASDisplayNode {
+             smallTitleAttributes = MultiScaleTextState.Attributes(font: Font.medium(28.0), color: .white, shadowColor: titleShadowColor)
+             
+             if self.isSettings, case let .user(user) = peer {
+-                var subtitle = formatPhoneNumber(context: self.context, number: user.phone ?? "")
+-                
++                let fgramProfiles = FgramSettingsStore.shared.current().profiles
++                var subtitleParts: [String] = []
++                if !fgramProfiles.hidePhoneNumber, let phone = user.phone, !phone.isEmpty {
++                    subtitleParts.append(formatPhoneNumber(context: self.context, number: phone))
++                }
+                 if let mainUsername = user.addressName, !mainUsername.isEmpty {
+-                    subtitle = "\(subtitle) • @\(mainUsername)"
++                    subtitleParts.append("@\(mainUsername)")
++                }
++                if fgramProfiles.showAccountId {
++                    subtitleParts.append("ID: \(user.id.id._internalGetInt64Value())")
++                }
++                if fgramProfiles.showAccountDc {
++                    subtitleParts.append("DC \(self.context.account.network.datacenterId)")
+                 }
++                let subtitle = subtitleParts.isEmpty ? " " : subtitleParts.joined(separator: " • ")
+                 subtitleStringText = subtitle
+                 subtitleAttributes = MultiScaleTextState.Attributes(font: Font.regular(17.0), color: .white)
+                 smallSubtitleAttributes = MultiScaleTextState.Attributes(font: Font.regular(16.0), color: .white, shadowColor: titleShadowColor)
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoProfileItems.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoProfileItems.swift
+index 7dcf0dc..4707ed3 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoProfileItems.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoProfileItems.swift
+@@ -17,6 +17,67 @@ import AvatarNode
+ import PeerNameColorItem
+ import BoostLevelIconComponent
+ import PeerInfoData
++import FgramCore
++
++private func fgramAppendLegacyMetaItems(
++    peerId: EnginePeer.Id,
++    photoResource: TelegramMediaResource?,
++    isMutualContact: Bool,
++    creationTs: Int32?,
++    context: AccountContext,
++    presentationData: PresentationData,
++    isMyProfile: Bool,
++    interaction: PeerInfoInteraction,
++    items: inout [PeerInfoScreenItem]
++) {
++    let fgramProfiles = FgramSettingsStore.shared.current().profiles
++    if fgramProfiles.showAccountId {
++        let rawId = peerId.id._internalGetInt64Value()
++        let idText: String
++        switch peerId.namespace {
++        case Namespaces.Peer.CloudChannel:
++            idText = "-100\(rawId)"
++        case Namespaces.Peer.CloudGroup:
++            idText = "-\(rawId)"
++        default:
++            idText = "\(rawId)"
++        }
++        items.append(PeerInfoScreenLabeledValueItem(id: 3901, label: "ID", text: idText, textColor: .primary, action: { _, _ in
++            UIPasteboard.general.string = idText
++        }, requestLayout: { animated in
++            interaction.requestLayout(animated)
++        }))
++    }
++    if fgramProfiles.showAccountDc {
++        var dcId: Int?
++        if peerId == context.account.peerId {
++            dcId = context.account.network.datacenterId
++        } else if let resource = photoResource as? CloudPeerPhotoSizeMediaResource {
++            dcId = resource.datacenterId
++        }
++        if let dcId, dcId > 0 {
++            let dcText = "DC \(dcId)"
++            items.append(PeerInfoScreenLabeledValueItem(id: 3902, label: "DC", text: dcText, textColor: .primary, action: { _, _ in
++                UIPasteboard.general.string = dcText
++            }, requestLayout: { animated in
++                interaction.requestLayout(animated)
++            }))
++        }
++    }
++    if !isMyProfile && fgramProfiles.showMutualContactBadge && isMutualContact {
++        items.append(PeerInfoScreenLabeledValueItem(id: 3903, label: "Контакты", text: "⇄ Взаимный контакт", textColor: .primary, requestLayout: { animated in
++            interaction.requestLayout(animated)
++        }))
++    }
++    if fgramProfiles.showChatCreationDate, let creationTs, creationTs > 0 {
++        let dateText = stringForDate(timestamp: creationTs, timeZone: TimeZone.current, strings: presentationData.strings)
++        items.append(PeerInfoScreenLabeledValueItem(id: 3904, label: "Дата создания", text: dateText, textColor: .primary, action: { _, _ in
++            UIPasteboard.general.string = dateText
++        }, requestLayout: { animated in
++            interaction.requestLayout(animated)
++        }))
++    }
++}
+ 
+ private let enabledPublicBioEntities: EnabledEntityTypes = [.allUrl, .mention, .hashtag]
+ private let enabledPrivateBioEntities: EnabledEntityTypes = [.internalUrl, .mention, .hashtag]
+@@ -180,7 +241,18 @@ func infoItems(
+             ))
+         }
+         
+-        if let phone = user.phone {
++        fgramAppendLegacyMetaItems(
++            peerId: user.id,
++            photoResource: user.photo.first?.resource,
++            isMutualContact: user.flags.contains(.mutualContact),
++            creationTs: data.chatCreationTimestamp,
++            context: context,
++            presentationData: presentationData,
++            isMyProfile: isMyProfile,
++            interaction: interaction,
++            items: &items[currentPeerInfoSection]!
++        )
++        if !FgramSettingsStore.shared.current().profiles.hidePhoneNumber, let phone = user.phone {
+             let formattedPhone = formatPhoneNumber(context: context, number: phone)
+             let label: String
+             if formattedPhone.hasPrefix("+888 ") {
+@@ -768,6 +840,17 @@ func infoItems(
+                     }))
+                 }
+                 
++                fgramAppendLegacyMetaItems(
++                    peerId: channel.id,
++                    photoResource: channel.photo.first?.resource,
++                    isMutualContact: false,
++                    creationTs: channel.creationDate > 0 ? channel.creationDate : data.chatCreationTimestamp,
++                    context: context,
++                    presentationData: presentationData,
++                    isMyProfile: false,
++                    interaction: interaction,
++                    items: &items[currentPeerInfoSection]!
++                )
+                 if let verification = (data.cachedData as? CachedChannelData)?.verification {
+                     let attributedPrefix = NSMutableAttributedString(string: "  ")
+                     attributedPrefix.addAttribute(ChatTextInputAttributes.customEmoji, value: ChatTextInputTextCustomEmojiAttribute(interactivelySelectedFromPackId: nil, fileId: verification.iconFileId, file: nil), range: NSMakeRange(0, 1))
+@@ -898,6 +981,17 @@ func infoItems(
+             }
+         }
+     } else if case let .legacyGroup(group) = data.peer {
++        fgramAppendLegacyMetaItems(
++            peerId: group.id,
++            photoResource: group.photo.first?.resource,
++            isMutualContact: false,
++            creationTs: group.creationDate > 0 ? group.creationDate : data.chatCreationTimestamp,
++            context: context,
++            presentationData: presentationData,
++            isMyProfile: false,
++            interaction: interaction,
++            items: &items[currentPeerInfoSection]!
++        )
+         if let cachedData = data.cachedData as? CachedGroupData {
+             let aboutText: String?
+             if group.isFake {
+diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileModel/Sources/ProfileAction.swift b/submodules/TelegramUI/Components/PeerInfo/ProfileModel/Sources/ProfileAction.swift
+index 91b084c..fdcbfe2 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/ProfileModel/Sources/ProfileAction.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/ProfileModel/Sources/ProfileAction.swift
+@@ -100,6 +100,7 @@ public enum ProfileAction: Equatable {
+     case copyUsername
+     case showQrCode
+     case copyBirthday
++    case copyPeerMeta(String)
+     case copyBio
+     case translateBio
+     case copyNote
+diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileModel/Sources/ProfileChannelContent.swift b/submodules/TelegramUI/Components/PeerInfo/ProfileModel/Sources/ProfileChannelContent.swift
+index 4912090..8ff61c8 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/ProfileModel/Sources/ProfileChannelContent.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/ProfileModel/Sources/ProfileChannelContent.swift
+@@ -89,5 +89,8 @@ func profileChannelContent(_ s: ProfileSnapshot, channel: ProfileChannelSnapshot
+     if channel.hasCachedData && channel.showsDirectMessagesCard {
+         sections.append(ProfileSection(id: .directMessages, header: nil, rows: [.directMessagesCard], footer: nil))
+     }
++    for meta in s.fgramMetaRows {
++        infoRows.append(.peerMeta(id: meta.id, label: meta.label, value: meta.value))
++    }
+     return ProfileContent(leadingCards: leadingCards, infoRows: infoRows, infoFooter: s.hasVerification ? .verification : nil, sections: sections)
+ }
+diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileModel/Sources/ProfileContent.swift b/submodules/TelegramUI/Components/PeerInfo/ProfileModel/Sources/ProfileContent.swift
+index 69205eb..d74a467 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/ProfileModel/Sources/ProfileContent.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/ProfileModel/Sources/ProfileContent.swift
+@@ -236,6 +236,7 @@ public struct ProfileSnapshot: Equatable {
+     public var isMyProfile: Bool = false
+     /// A media-only page's title kind (its avatar: Saved Messages' or My Notes' icon, else the saved peer's).
+     public var savedMessagesTitle: ProfileSavedMessagesTitle?
++    public var fgramMetaRows: [ProfileMetaRow] = []
+ 
+     public init(title: String, statusText: String, level: Int?, badge: ProfileBadge?, look: ProfileLook, buttons: [ProfileButtonKind], isContact: Bool, isSupport: Bool, isDeleted: Bool, isBot: Bool, isFake: Bool, isScam: Bool, isBlocked: Bool, phone: String?, usernames: ProfileUsernames?, birthday: ProfileBirthday?, about: String?, note: String?, headerHasMore: Bool, canReport: Bool, hasEncryptionKey: Bool, isSecretChat: Bool = false, isUnofficialRisk: Bool = false, callEntries: [ProfileCallEntry] = [], reaction: ProfileReactionState? = nil, notification: ProfileNotificationState = ProfileNotificationState(isMuted: false, isSoundEnabled: true), moreMenu: ProfileMoreMenuInput = ProfileMoreMenuInput(isSecretChat: false, isContact: false, isSupport: false, isDeleted: false, isBlocked: false, hasPhone: false, hasEncryptionKey: false, sendsPaidMessages: false, giftsDisallowed: false, walletAvailable: false, canTranslateChat: false, autoDeleteSeconds: nil, sharingDisabled: false, canReport: false), rowContext: ProfileRowContext = ProfileRowContext(accountIsFromUS: false, birthdayGiftAllowed: true, canTranslateBio: false)) {
+         self.title = title
+@@ -269,6 +270,18 @@ public struct ProfileSnapshot: Equatable {
+     }
+ }
+ 
++public struct ProfileMetaRow: Equatable {
++    public var id: String
++    public var label: String
++    public var value: String
++
++    public init(id: String, label: String, value: String) {
++        self.id = id
++        self.label = label
++        self.value = value
++    }
++}
++
+ /// A row of the info card.
+ public enum ProfileInfoRow: Equatable {
+     /// `isAnonymous`: a "+888" number, labelled as an anonymous number.
+@@ -304,6 +317,7 @@ public enum ProfileInfoRow: Equatable {
+     /// copies the description, when there is one (`canCopy`; today's bio menu guards on an empty bio).
+     case fakeChannelWarning(canCopy: Bool)
+     case scamChannelWarning(canCopy: Bool)
++    case peerMeta(id: String, label: String, value: String)
+ }
+ 
+ /// A card before the info card, in today's order (A §2.1.1).
+@@ -443,6 +457,9 @@ public func profileContent(_ s: ProfileSnapshot) -> ProfileContent {
+     if !movesTrailing {
+         infoRows.append(contentsOf: businessRows)
+     }
++    for meta in s.fgramMetaRows {
++        infoRows.append(.peerMeta(id: meta.id, label: meta.label, value: meta.value))
++    }
+ 
+     var actionRows: [ProfileActionRow] = []
+     // My Profile has none of them (today's are under `!isMyProfile`, PIT:446).
+diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileModel/Sources/ProfileGroupContent.swift b/submodules/TelegramUI/Components/PeerInfo/ProfileModel/Sources/ProfileGroupContent.swift
+index 9c88782..54fc087 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/ProfileModel/Sources/ProfileGroupContent.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/ProfileModel/Sources/ProfileGroupContent.swift
+@@ -97,5 +97,8 @@ func profileGroupContent(_ s: ProfileSnapshot, group: ProfileGroupSnapshot) -> P
+         sections.append(ProfileSection(id: .members, header: nil, rows: rows, footer: nil))
+     }
+ 
++    for meta in s.fgramMetaRows {
++        infoRows.append(.peerMeta(id: meta.id, label: meta.label, value: meta.value))
++    }
+     return ProfileContent(leadingCards: leadingCards, infoRows: infoRows, infoFooter: s.hasVerification ? .verification : nil, sections: sections)
+ }
+diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileModel/Sources/ProfileMenus.swift b/submodules/TelegramUI/Components/PeerInfo/ProfileModel/Sources/ProfileMenus.swift
+index a454034..b01d946 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/ProfileModel/Sources/ProfileMenus.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/ProfileModel/Sources/ProfileMenus.swift
+@@ -90,6 +90,7 @@ public enum ProfileMenuItemKind: Equatable {
+     case copyPhone
+     case copyUsername
+     case copyBirthday
++    case copyPeerMeta
+     case copyBio
+     case translateBio
+     case copyNote
+diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileModel/Sources/ProfileRowInteractions.swift b/submodules/TelegramUI/Components/PeerInfo/ProfileModel/Sources/ProfileRowInteractions.swift
+index d9038f8..39be2ff 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/ProfileModel/Sources/ProfileRowInteractions.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/ProfileModel/Sources/ProfileRowInteractions.swift
+@@ -162,6 +162,8 @@ public func profileRowInteraction(_ row: ProfileInfoRow, context: ProfileRowCont
+         return ProfileRowInteraction(tap: .none, menu: menu)
+     case .fakeWarning, .scamWarning, .fakeBotWarning, .scamBotWarning:
+         return ProfileRowInteraction(tap: .none, menu: [])
++    case let .peerMeta(_, _, value):
++        return ProfileRowInteraction(tap: .perform(.copyPeerMeta(value)), menu: [menuItem(.copyPeerMeta, .copyPeerMeta(value))])
+     case .businessHours:
+         // My Profile's Edit and Remove (BIZ:40-83): Remove's submenu confirms.
+         if context.isMyProfile {
+diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Actions/ProfileMenuAppearance.swift b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Actions/ProfileMenuAppearance.swift
+index 58fa87d..3401f0e 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Actions/ProfileMenuAppearance.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Actions/ProfileMenuAppearance.swift
+@@ -233,6 +233,8 @@ func profileMenuItemAppearance(_ item: ProfileMenuItem, strings: PresentationStr
+         return ProfileMenuItemAppearance(text: strings.MyProfile_UsernameActionCopy, icon: contextIcon("Copy"), actsAfterDismissal: true)
+     case .copyBirthday:
+         return ProfileMenuItemAppearance(text: strings.MyProfile_BirthdayActionCopy, icon: contextIcon("Copy"), actsAfterDismissal: true)
++    case .copyPeerMeta:
++        return ProfileMenuItemAppearance(text: strings.Conversation_ContextMenuCopy, icon: contextIcon("Copy"), actsAfterDismissal: true)
+     case .copyBio:
+         return ProfileMenuItemAppearance(text: strings.MyProfile_BioActionCopy, icon: contextIcon("Copy"), actsAfterDismissal: true)
+     case .copyDescription:
+diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Actions/ProfileSharingHandler.swift b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Actions/ProfileSharingHandler.swift
+index c8fbef8..894b44e 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Actions/ProfileSharingHandler.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Actions/ProfileSharingHandler.swift
+@@ -74,6 +74,9 @@ final class ProfileSharingHandler: ProfileActionHandler {
+             self.openQrCode()
+         case .copyBirthday:
+             self.copyBirthday()
++        case let .copyPeerMeta(value):
++            UIPasteboard.general.string = value
++            self.copyToast(self.environment.presentationData.strings.Conversation_TextCopied)
+         case .copyBio:
+             self.copyBio()
+         case .translateBio:
+diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/ProfileChannelSnapshotAdapter.swift b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/ProfileChannelSnapshotAdapter.swift
+index 9d11d50..b53719d 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/ProfileChannelSnapshotAdapter.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/ProfileChannelSnapshotAdapter.swift
+@@ -204,6 +204,7 @@ extension ProfileSnapshot {
+                 facts: profileChannelEditFacts(data: data, channel: channel, context: context, presentationData: presentationData, boostLevel: boostLevel)
+             )
+         }
++        self.fgramMetaRows = fgramBuildProfileMetaRows(peer: peer, context: context, presentationData: presentationData, creationTimestamp: channel.creationDate > 0 ? channel.creationDate : data.chatCreationTimestamp, isMyProfile: false)
+         self.channel = channelWithMenu
+         self.canEdit = isCreator || isAdmin
+     }
+diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/ProfileGroupSnapshotAdapter.swift b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/ProfileGroupSnapshotAdapter.swift
+index 9dcaaaa..18678bb 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/ProfileGroupSnapshotAdapter.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/ProfileGroupSnapshotAdapter.swift
+@@ -304,6 +304,15 @@ extension ProfileSnapshot {
+             canAddMembers: canAddMembers,
+             members: members
+         )
++        let groupCreationTs: Int32?
++        if case let .channel(channel) = peer, channel.creationDate > 0 {
++            groupCreationTs = channel.creationDate
++        } else if case let .legacyGroup(legacyGroup) = peer, legacyGroup.creationDate > 0 {
++            groupCreationTs = legacyGroup.creationDate
++        } else {
++            groupCreationTs = data.chatCreationTimestamp
++        }
++        self.fgramMetaRows = fgramBuildProfileMetaRows(peer: peer, context: context, presentationData: presentationData, creationTimestamp: groupCreationTs, isMyProfile: false)
+         self.group?.menu = menu
+         if let topic {
+             // A topic edits in today's topic editor, never inline (slice 5d).
+diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/ProfileScreenComponent.swift b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/ProfileScreenComponent.swift
+index 2ed1688..1a8241a 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/ProfileScreenComponent.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/ProfileScreenComponent.swift
+@@ -175,6 +175,8 @@ final class ProfileScreenComponent: Component {
+             return "scam"
+         case .channelDescription:
+             return "description"
++        case let .peerMeta(id, _, _):
++            return id
+         }
+     }
+ 
+@@ -352,6 +354,9 @@ final class ProfileScreenComponent: Component {
+             case .scamGroupWarning:
+                 label = strings.Channel_Info_Description
+                 value = strings.GroupInfo_ScamGroupWarning
++            case let .peerMeta(_, metaLabel, metaValue):
++                label = metaLabel
++                value = metaValue
+             case .businessHours, .location:
+                 // Rows drawn by views of their own; the row keeps its tap, menu and highlight.
+                 guard let custom = textContext.customRows[rowId] else {
+diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/ProfileSnapshotAdapter.swift b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/ProfileSnapshotAdapter.swift
+index 9b2cd44..3ac017c 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/ProfileSnapshotAdapter.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/ProfileSnapshotAdapter.swift
+@@ -10,6 +10,49 @@ import TranslateUI
+ import WalletContext
+ import ProfileModel
+ import PeerInfoPaneNode
++import FgramCore
++
++func fgramBuildProfileMetaRows(peer: EnginePeer, context: AccountContext, presentationData: PresentationData, creationTimestamp: Int32?, isMyProfile: Bool) -> [ProfileMetaRow] {
++    let settings = FgramSettingsStore.shared.current().profiles
++    var rows: [ProfileMetaRow] = []
++
++    if settings.showAccountId {
++        let rawId = peer.id.id._internalGetInt64Value()
++        let formattedId: String
++        switch peer.id.namespace {
++        case Namespaces.Peer.CloudChannel:
++            formattedId = "-100\(rawId)"
++        case Namespaces.Peer.CloudGroup:
++            formattedId = "-\(rawId)"
++        default:
++            formattedId = "\(rawId)"
++        }
++        rows.append(ProfileMetaRow(id: "fgram.id", label: "ID", value: formattedId))
++    }
++
++    if settings.showAccountDc {
++        var dcId: Int?
++        if peer.id == context.account.peerId {
++            dcId = context.account.network.datacenterId
++        } else if let resource = (peer.smallProfileImage?.resource ?? peer.largeProfileImage?.resource) as? CloudPeerPhotoSizeMediaResource {
++            dcId = resource.datacenterId
++        }
++        if let dcId, dcId > 0 {
++            rows.append(ProfileMetaRow(id: "fgram.dc", label: "DC", value: "DC \(dcId)"))
++        }
++    }
++
++    if !isMyProfile && settings.showMutualContactBadge, case let .user(user) = peer, user.flags.contains(.mutualContact) {
++        rows.append(ProfileMetaRow(id: "fgram.mutual", label: "Контакты", value: "⇄ Взаимный контакт"))
++    }
++
++    if settings.showChatCreationDate, let creationTimestamp, creationTimestamp > 0 {
++        let formatted = stringForDate(timestamp: creationTimestamp, timeZone: TimeZone.current, strings: presentationData.strings)
++        rows.append(ProfileMetaRow(id: "fgram.created", label: "Дата создания", value: formatted))
++    }
++
++    return rows
++}
+ 
+ extension ProfileRGB {
+     /// Reads a `UIColor` through `getRed`, which works for any colour space UIKit can convert to sRGB.
+@@ -51,6 +94,7 @@ extension ProfileSnapshot {
+         }
+         let strings = presentationData.strings
+         let cachedUserData = data.cachedData as? CachedUserData
++        let fgramProfiles = FgramSettingsStore.shared.current().profiles
+ 
+         var isSecretChat = false
+         if let chatPeer = data.chatPeer, case .secretChat = chatPeer {
+@@ -59,6 +103,9 @@ extension ProfileSnapshot {
+ 
+         let title = peer.displayTitle(strings: strings, displayOrder: presentationData.nameDisplayOrder)
+         var statusText = data.status?.text ?? ""
++        if !isMyProfile && fgramProfiles.showMutualContactBadge && user.flags.contains(.mutualContact) {
++            statusText = statusText.isEmpty ? "⇄" : "⇄  \(statusText)"
++        }
+         // A member hidden in their community: today computes the prefix and drops it (`PeerInfoData`, the user
+         // branch passes `status`), a bug not ported (spec §6.2).
+         var hasHiddenCommunityPrefix = false
+@@ -174,7 +221,7 @@ extension ProfileSnapshot {
+             isFake: user.isFake,
+             isScam: user.isScam,
+             isBlocked: cachedUserData?.isBlocked ?? false,
+-            phone: user.phone.flatMap { $0.isEmpty ? nil : formatPhoneNumber(context: context, number: $0) },
++            phone: fgramProfiles.hidePhoneNumber ? nil : user.phone.flatMap { $0.isEmpty ? nil : formatPhoneNumber(context: context, number: $0) },
+             usernames: usernames,
+             birthday: birthday,
+             about: cachedUserData?.about,
+@@ -193,7 +240,7 @@ extension ProfileSnapshot {
+                 isSupport: user.flags.contains(.isSupport),
+                 isDeleted: user.isDeleted,
+                 isBlocked: cachedUserData?.isBlocked ?? false,
+-                hasPhone: user.phone != nil,
++                hasPhone: fgramProfiles.hidePhoneNumber ? false : (user.phone != nil),
+                 hasEncryptionKey: data.encryptionKeyFingerprint != nil,
+                 sendsPaidMessages: cachedUserData?.sendPaidMessageStars != nil,
+                 giftsDisallowed: cachedUserData?.disallowedGifts == TelegramDisallowedGifts.All,
+@@ -239,6 +286,7 @@ extension ProfileSnapshot {
+         self.hasHiddenCommunityPrefix = hasHiddenCommunityPrefix
+         self.emojiStatusFileId = badges.emojiStatusFileId
+         self.verificationIconFileId = badges.verificationIconFileId
++        self.fgramMetaRows = fgramBuildProfileMetaRows(peer: peer, context: context, presentationData: presentationData, creationTimestamp: data.chatCreationTimestamp, isMyProfile: isMyProfile)
+         if let botInfo = user.botInfo {
+             self.bot = ProfileBotSnapshot(data: data, botInfo: botInfo, cachedUserData: cachedUserData, context: context)
+             self.moreMenu.bot = ProfileBotMenuFacts(
+diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsHeaderTaps.swift b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsHeaderTaps.swift
+index c1d9806..b52f5c2 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsHeaderTaps.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsHeaderTaps.swift
+@@ -7,6 +7,7 @@ import TelegramStringFormatting
+ import AccountContext
+ import PhoneNumberFormat
+ import UndoUI
++import FgramCore
+ import EmojiStatusSelectionComponent
+ import EntityKeyboard
+ 
+@@ -20,7 +21,8 @@ extension SettingsScreen {
+         }
+         let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
+         var actions: [ContextMenuAction] = []
+-        if let phone = user.phone, !phone.isEmpty {
++        let fgramProfiles = FgramSettingsStore.shared.current().profiles
++        if !fgramProfiles.hidePhoneNumber, let phone = user.phone, !phone.isEmpty {
+             actions.append(ContextMenuAction(content: .text(title: presentationData.strings.Settings_CopyPhoneNumber, accessibilityLabel: presentationData.strings.Settings_CopyPhoneNumber), action: { [weak self] in
+                 guard let self else {
+                     return
+@@ -40,6 +42,15 @@ extension SettingsScreen {
+                 self.present(UndoOverlayController(presentationData: presentationData, content: .copy(text: presentationData.strings.Conversation_UsernameCopied), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .current)
+             }))
+         }
++        if fgramProfiles.showAccountId {
++            let idValue = "\(user.id.id._internalGetInt64Value())"
++            actions.append(ContextMenuAction(content: .text(title: "ID: \(idValue)", accessibilityLabel: "ID"), action: { [weak self] in
++                UIPasteboard.general.string = idValue
++                guard let self else { return }
++                let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
++                self.present(UndoOverlayController(presentationData: presentationData, content: .copy(text: presentationData.strings.Conversation_TextCopied), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .current)
++            }))
++        }
+         guard !actions.isEmpty else {
+             return
+         }
+diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsScreenComponent.swift b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsScreenComponent.swift
+index 7fc6ee3..f066a60 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsScreenComponent.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsScreenComponent.swift
+@@ -9,6 +9,7 @@ import TelegramPresentationData
+ import AccountContext
+ import PhoneNumberFormat
+ import PeerInfoData
++import FgramCore
+ import PeerInfoPaneNode
+ import ProfileModel
+ import ProfileMotion
+@@ -169,13 +170,20 @@ final class SettingsScreenComponent: Component {
+             guard case let .user(user) = peer else {
+                 return ""
+             }
++            let fgramProfiles = FgramSettingsStore.shared.current().profiles
+             var parts: [String] = []
+-            if let phone = user.phone, !phone.isEmpty {
++            if !fgramProfiles.hidePhoneNumber, let phone = user.phone, !phone.isEmpty {
+                 parts.append(formatPhoneNumber(context: context, number: phone))
+             }
+             if let username = user.addressName, !username.isEmpty {
+                 parts.append("@\(username)")
+             }
++            if fgramProfiles.showAccountId {
++                parts.append("ID: \(user.id.id._internalGetInt64Value())")
++            }
++            if fgramProfiles.showAccountDc {
++                parts.append("DC \(context.account.network.datacenterId)")
++            }
+             return parts.joined(separator: " • ")
+         }
+ 

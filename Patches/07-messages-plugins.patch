@@ -1,0 +1,1015 @@
+diff --git a/submodules/GalleryUI/BUILD b/submodules/GalleryUI/BUILD
+index 366b248..076d9e7 100644
+--- a/submodules/GalleryUI/BUILD
++++ b/submodules/GalleryUI/BUILD
+@@ -35,6 +35,7 @@ swift_library(
+         "//submodules/ManagedAnimationNode:ManagedAnimationNode",
+         "//submodules/ContextUI:ContextUI",
+         "//submodules/SaveToCameraRoll:SaveToCameraRoll",
++        "//submodules/Fgram:FgramCore",
+         "//submodules/TelegramUIPreferences:TelegramUIPreferences",
+         "//submodules/ImageContentAnalysis:ImageContentAnalysis",
+         "//submodules/TextSelectionNode:TextSelectionNode",
+diff --git a/submodules/GalleryUI/Sources/SecretMediaPreviewController.swift b/submodules/GalleryUI/Sources/SecretMediaPreviewController.swift
+index 33e36ec..e20bdb9 100644
+--- a/submodules/GalleryUI/Sources/SecretMediaPreviewController.swift
++++ b/submodules/GalleryUI/Sources/SecretMediaPreviewController.swift
+@@ -13,6 +13,9 @@ import AppBundle
+ import LocalizedPeerData
+ import TooltipUI
+ import TelegramNotices
++import SaveToCameraRoll
++import UndoUI
++import FgramCore
+ 
+ private func galleryMediaForMedia(media: Media) -> Media? {
+     if let media = media as? TelegramMediaImage {
+@@ -190,6 +193,9 @@ public final class SecretMediaPreviewController: ViewController {
+         
+         let backItem = UIBarButtonItem(backButtonAppearanceWithTitle: presentationData.strings.Common_Back, target: self, action: #selector(self.donePressed))
+         self.navigationItem.leftBarButtonItem = backItem
++        if FgramSettingsStore.shared.current().messages.saveOneTimeMedia {
++            self.navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .save, target: self, action: #selector(self.fgramSavePressed))
++        }
+         
+         self.statusBar.statusBarStyle = .White
+         
+@@ -241,6 +247,19 @@ public final class SecretMediaPreviewController: ViewController {
+     @objc func donePressed() {
+         self.dismiss(forceAway: false)
+     }
++
++    @objc private func fgramSavePressed() {
++        guard let message = self.messageView?.message, let media = mediaForMessage(message: message) else {
++            return
++        }
++        let _ = (SaveToCameraRoll.saveToCameraRoll(context: self.context, userLocation: .peer(message.id.peerId), mediaReference: .message(message: MessageReference(message), media: media))
++        |> deliverOnMainQueue).start(completed: { [weak self] in
++            guard let self else {
++                return
++            }
++            self.present(UndoOverlayController(presentationData: self.presentationData, content: .mediaSaved(text: self.presentationData.strings.Gallery_ImageSaved), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
++        })
++    }
+     
+     public override func loadDisplayNode() {
+         let controllerInteraction = GalleryControllerInteraction(presentController: { [weak self] controller, arguments in
+@@ -529,7 +548,7 @@ public final class SecretMediaPreviewController: ViewController {
+                 }
+                                 
+                 let entry = GalleryEntry(entry: MessageHistoryEntry(message: message, isRead: false, location: nil, monthLocation: nil, attributes: MutableMessageHistoryEntryAttributes(authorIsContact: false)))
+-                guard let item = galleryItemForEntry(context: self.context, presentationData: self.presentationData, entry: entry, streamVideos: false, hideControls: true, isSecret: true, playbackRate: { nil }, peerIsCopyProtected: true, tempFilePath: tempFilePath, playbackCompleted: { [weak self] in
++                guard let item = galleryItemForEntry(context: self.context, presentationData: self.presentationData, entry: entry, streamVideos: false, hideControls: true, isSecret: !FgramSettingsStore.shared.current().messages.saveOneTimeMedia, playbackRate: { nil }, peerIsCopyProtected: !FgramSettingsStore.shared.current().messages.saveOneTimeMedia, tempFilePath: tempFilePath, playbackCompleted: { [weak self] in
+                     if let self {
+                         if self.currentNodeMessageIsViewOnce || (duration < 30.0 && !self.currentMessageIsDismissed) {
+                             if let node = self.controllerNode.pager.centralItemNode() as? UniversalVideoGalleryItemNode {
+diff --git a/submodules/LegacyMediaPickerUI/Sources/LegacyMediaPickers.swift b/submodules/LegacyMediaPickerUI/Sources/LegacyMediaPickers.swift
+index e60ebe6..bc8ad45 100644
+--- a/submodules/LegacyMediaPickerUI/Sources/LegacyMediaPickers.swift
++++ b/submodules/LegacyMediaPickerUI/Sources/LegacyMediaPickers.swift
+@@ -450,7 +450,8 @@ public func legacyAssetPickerEnqueueMessages(
+                                         defer {
+                                             EngineTempBox.shared.dispose(tempFile)
+                                         }
+-                                        if let scaledImageData = compressImageToJPEG(scaledImage, quality: 0.6, tempFilePath: tempFile.path) {
++                                        let fgramPhotoQuality = Float(max(40, min(100, FgramSettingsStore.shared.current().messages.photoQualityPercent))) / 100.0
++                                        if let scaledImageData = compressImageToJPEG(scaledImage, quality: fgramPhotoQuality, tempFilePath: tempFile.path) {
+                                             let _ = try? scaledImageData.write(to: URL(fileURLWithPath: tempFilePath))
+ 
+                                             let resource = LocalFileReferenceMediaResource(localFilePath: tempFilePath, randomId: randomId)
+diff --git a/submodules/LocalMediaResources/Sources/FetchPhotoLibraryImageResource.swift b/submodules/LocalMediaResources/Sources/FetchPhotoLibraryImageResource.swift
+index 887821b..68ab530 100644
+--- a/submodules/LocalMediaResources/Sources/FetchPhotoLibraryImageResource.swift
++++ b/submodules/LocalMediaResources/Sources/FetchPhotoLibraryImageResource.swift
+@@ -183,7 +183,8 @@ public func fetchPhotoLibraryResource(localIdentifier: String, width: Int32?, he
+                                     defer {
+                                         EngineTempBox.shared.dispose(tempFile)
+                                     }
+-                                    if let scaledImage = scaledImage, let data = compressImageToJPEG(scaledImage, quality: 0.6, tempFilePath: tempFile.path) {
++                                    let fgramPhotoQuality = Float(max(40, min(100, FgramSettingsStore.shared.current().messages.photoQualityPercent))) / 100.0
++                                    if let scaledImage = scaledImage, let data = compressImageToJPEG(scaledImage, quality: fgramPhotoQuality, tempFilePath: tempFile.path) {
+     #if DEBUG
+                                         print("compression completion \((CACurrentMediaTime() - startTime) * 1000.0) ms")
+     #endif
+diff --git a/submodules/TelegramCore/Sources/Network/MultipartFetch.swift b/submodules/TelegramCore/Sources/Network/MultipartFetch.swift
+index 75d6f4f..8e31e32 100644
+--- a/submodules/TelegramCore/Sources/Network/MultipartFetch.swift
++++ b/submodules/TelegramCore/Sources/Network/MultipartFetch.swift
+@@ -4,6 +4,7 @@ import SwiftSignalKit
+ internal import TelegramApi
+ import MtProtoKit
+ import RangeSet
++import FgramCore
+ 
+ private typealias SignalKitTimer = SwiftSignalKit.Timer
+ 
+@@ -572,23 +573,24 @@ private final class MultipartFetchManager {
+             }
+         }
+         
++        let boostDownload = FgramSettingsStore.shared.current().messages.boostDownloadSpeed
+         if isStory {
+             self.defaultPartSize = 512 * 1024
+             if let size = size, size > self.defaultPartSize {
+-                self.parallelParts = 4
++                self.parallelParts = boostDownload ? 8 : 4
+             } else {
+                 self.parallelParts = 1
+             }
+         } else if let size = size {
+             if size <= 512 * 1024 {
+                 self.defaultPartSize = 16 * 1024
+-                self.parallelParts = 4 * 4
++                self.parallelParts = boostDownload ? 24 : (4 * 4)
+             } else {
+                 self.defaultPartSize = 512 * 1024
+-                self.parallelParts = 8
++                self.parallelParts = boostDownload ? 16 : 8
+             }
+         } else {
+-            self.parallelParts = 1
++            self.parallelParts = boostDownload ? 4 : 1
+             self.defaultPartSize = 128 * 1024
+         }
+         
+diff --git a/submodules/TelegramCore/Sources/Network/MultipartUpload.swift b/submodules/TelegramCore/Sources/Network/MultipartUpload.swift
+index 1dba02a..66e4af9 100644
+--- a/submodules/TelegramCore/Sources/Network/MultipartUpload.swift
++++ b/submodules/TelegramCore/Sources/Network/MultipartUpload.swift
+@@ -5,6 +5,7 @@ import SwiftSignalKit
+ import MtProtoKit
+ import CryptoUtils
+ import ManagedFile
++import FgramCore
+ 
+ private typealias SignalKitTimer = SwiftSignalKit.Timer
+ 
+@@ -153,7 +154,8 @@ final class MultipartUploadManager {
+         arc4random_buf(&fileId, 8)
+         self.fileId = fileId
+         
+-        if increaseParallelParts {
++        let boostUpload = FgramSettingsStore.shared.current().messages.boostUploadSpeed
++        if increaseParallelParts || boostUpload {
+             self.parallelParts = 30
+         } else {
+             self.parallelParts = 3
+@@ -184,7 +186,7 @@ final class MultipartUploadManager {
+             self.defaultPartSize = 512 * 1024
+             self.bigTotalParts = nil
+             self.bigParts = true
+-        } else if useLargerParts {
++        } else if useLargerParts || boostUpload {
+             self.bigParts = false
+             self.defaultPartSize = 256 * 1024
+             self.bigTotalParts = nil
+diff --git a/submodules/TelegramCore/Sources/State/ServerMessageMerge.swift b/submodules/TelegramCore/Sources/State/ServerMessageMerge.swift
+index 7c45560..b0fea39 100644
+--- a/submodules/TelegramCore/Sources/State/ServerMessageMerge.swift
++++ b/submodules/TelegramCore/Sources/State/ServerMessageMerge.swift
+@@ -1,5 +1,6 @@
+ import Foundation
+ import Postbox
++import FgramCore
+ 
+ /// The server's copy of a message the account already stores, keeping what the server's copy does not carry:
+ /// the outgoing live-location tag, the stored Incoming flag, a translation while the text and entities are
+@@ -41,5 +42,29 @@ func mergedServerMessageUpdate(previous previousMessage: Message, updated messag
+         updatedMedia = previousMessage.media
+     }
+ 
++    var fgramDerived: [String: CodableEntry] = (previousMessage.attributes.first(where: { $0 is DerivedDataMessageAttribute }) as? DerivedDataMessageAttribute)?.data ?? [:]
++    var hasUpdatedDerived = false
++    if let idx = updatedAttributes.firstIndex(where: { $0 is DerivedDataMessageAttribute }),
++       let currentDerived = updatedAttributes[idx] as? DerivedDataMessageAttribute {
++        for (k, v) in currentDerived.data {
++            fgramDerived[k] = v
++        }
++        hasUpdatedDerived = true
++    }
++    if FgramSettingsStore.shared.current().messages.showOriginalTextInEdited,
++       !previousMessage.text.isEmpty,
++       previousMessage.text != message.text {
++        let existing = fgramDerived["fgram.orig"].flatMap { String(data: $0.data, encoding: .utf8) } ?? ""
++        let nextHistory = existing.isEmpty ? previousMessage.text : (existing + "\n---\n" + previousMessage.text)
++        if let encoded = nextHistory.data(using: .utf8) {
++            fgramDerived["fgram.orig"] = CodableEntry(data: encoded)
++            hasUpdatedDerived = true
++        }
++    }
++    if hasUpdatedDerived || fgramDerived["fgram.del"] != nil || fgramDerived["fgram.orig"] != nil {
++        updatedAttributes.removeAll(where: { $0 is DerivedDataMessageAttribute })
++        updatedAttributes.append(DerivedDataMessageAttribute(data: fgramDerived))
++    }
++
+     return message.withUpdatedLocalTags(updatedLocalTags).withUpdatedFlags(updatedFlags).withUpdatedAttributes(updatedAttributes).withUpdatedMedia(updatedMedia)
+ }
+diff --git a/submodules/TelegramCore/Sources/State/Sync/StateReplay+Messages.swift b/submodules/TelegramCore/Sources/State/Sync/StateReplay+Messages.swift
+index 5244f7b..680d02b 100644
+--- a/submodules/TelegramCore/Sources/State/Sync/StateReplay+Messages.swift
++++ b/submodules/TelegramCore/Sources/State/Sync/StateReplay+Messages.swift
+@@ -4,6 +4,56 @@ import SwiftSignalKit
+ internal import TelegramApi
+ import MtProtoKit
+ import EncryptionProvider
++import FgramCore
++
++private func fgramPartitionDeletedMessageIds(transaction: Transaction, ids: [MessageId]) -> (deleteIds: [MessageId], preserveIds: [MessageId]) {
++    let settings = FgramSettingsStore.shared.current().messages
++    guard settings.showDeletedMessages else {
++        return (ids, [])
++    }
++    var deleteIds: [MessageId] = []
++    var preserveIds: [MessageId] = []
++    for id in ids {
++        guard let msg = transaction.getMessage(id) else {
++            deleteIds.append(id)
++            continue
++        }
++        if settings.hideMyDeletedMessages && !msg.flags.contains(.Incoming) {
++            deleteIds.append(id)
++            continue
++        }
++        if settings.hideBotDeletedMessages {
++            let isBotAuthor = (msg.author as? TelegramUser)?.botInfo != nil
++            let isBotChat = (transaction.getPeer(id.peerId) as? TelegramUser)?.botInfo != nil
++            if isBotAuthor || isBotChat {
++                deleteIds.append(id)
++                continue
++            }
++        }
++        preserveIds.append(id)
++    }
++    return (deleteIds, preserveIds)
++}
++
++private func fgramMarkMessagesAsDeleted(transaction: Transaction, ids: [MessageId]) {
++    for id in ids {
++        transaction.updateMessage(id, update: { currentMessage in
++            var updatedAttributes = currentMessage.attributes
++            var dict: [String: CodableEntry] = [:]
++            if let idx = updatedAttributes.firstIndex(where: { $0 is DerivedDataMessageAttribute }),
++               let existing = updatedAttributes[idx] as? DerivedDataMessageAttribute {
++                dict = existing.data
++                updatedAttributes.remove(at: idx)
++            }
++            if dict["fgram.del"] != nil {
++                return .skip
++            }
++            dict["fgram.del"] = CodableEntry(data: Data([1]))
++            updatedAttributes.append(DerivedDataMessageAttribute(data: dict))
++            return .update(StoreMessage(updating: currentMessage, attributes: updatedAttributes, tags: currentMessage.tags))
++        })
++    }
++}
+ 
+ /// Messages: added (to a history, scheduled, quick replies), edited and deleted, and ephemeral replacements; what hangs
+ /// off a message: polls, media and web pages, pins, views, reactions, transcriptions, extended media; drafts and
+@@ -326,25 +376,54 @@ extension ReplayContext {
+     
+     func applyDeleteMessagesWithGlobalIds(_ ids: [Int32]) {
+         // An id that names no stored message names no chat: the counters that could count it are forgotten.
+-        let attributed = transaction.messageIdsForGlobalIds(ids).count
+-        var resourceIds: [MediaResourceId] = []
+-        transaction.deleteMessagesWithGlobalIds(ids, forEachMedia: { media in
+-            addMessageMediaResourceIdsToRemove(media: media, resourceIds: &resourceIds)
+-        })
+-        if !resourceIds.isEmpty {
+-            let _ = mediaBox.removeCachedResources(Array(Set(resourceIds)), force: true).start()
+-        }
+-        deletedMessageIds.append(contentsOf: ids.map { .global($0) })
+-        if attributed < Set(ids).count {
+-            forgetMessageCountersOfUnattributedIds(transaction: transaction)
++        let messageIds = transaction.messageIdsForGlobalIds(ids)
++        let (_, preserveIds) = fgramPartitionDeletedMessageIds(transaction: transaction, ids: messageIds)
++        if preserveIds.isEmpty {
++            let attributed = messageIds.count
++            var resourceIds: [MediaResourceId] = []
++            transaction.deleteMessagesWithGlobalIds(ids, forEachMedia: { media in
++                addMessageMediaResourceIdsToRemove(media: media, resourceIds: &resourceIds)
++            })
++            if !resourceIds.isEmpty {
++                let _ = mediaBox.removeCachedResources(Array(Set(resourceIds)), force: true).start()
++            }
++            deletedMessageIds.append(contentsOf: ids.map { .global($0) })
++            if attributed < Set(ids).count {
++                forgetMessageCountersOfUnattributedIds(transaction: transaction)
++            }
++        } else {
++            fgramMarkMessagesAsDeleted(transaction: transaction, ids: preserveIds)
++            let preservedGlobalIds = Set(preserveIds.compactMap { id -> Int32? in
++                guard let gid = transaction.getMessage(id)?.globallyUniqueId else {
++                    return nil
++                }
++                return Int32(truncatingIfNeeded: gid)
++            })
++            let remainingIds = ids.filter { !preservedGlobalIds.contains($0) }
++            if !remainingIds.isEmpty {
++                var resourceIds: [MediaResourceId] = []
++                transaction.deleteMessagesWithGlobalIds(remainingIds, forEachMedia: { media in
++                    addMessageMediaResourceIdsToRemove(media: media, resourceIds: &resourceIds)
++                })
++                if !resourceIds.isEmpty {
++                    let _ = mediaBox.removeCachedResources(Array(Set(resourceIds)), force: true).start()
++                }
++                deletedMessageIds.append(contentsOf: remainingIds.map { .global($0) })
++            }
+         }
+     }
+     
+     func applyDeleteMessages(_ ids: [MessageId]) {
+-        _internal_deleteMessages(transaction: transaction, mediaBox: mediaBox, ids: ids, manualAddMessageThreadStatsDifference: { id, add, remove in
+-            self.addMessageThreadStatsDifference(threadKey: id, remove: remove, addedMessagePeer: nil, addedMessageId: nil, isOutgoing: false)
+-        })
+-        deletedMessageIds.append(contentsOf: ids.map { .messageId($0) })
++        let (deleteIds, preserveIds) = fgramPartitionDeletedMessageIds(transaction: transaction, ids: ids)
++        if !preserveIds.isEmpty {
++            fgramMarkMessagesAsDeleted(transaction: transaction, ids: preserveIds)
++        }
++        if !deleteIds.isEmpty {
++            _internal_deleteMessages(transaction: transaction, mediaBox: mediaBox, ids: deleteIds, manualAddMessageThreadStatsDifference: { id, add, remove in
++                self.addMessageThreadStatsDifference(threadKey: id, remove: remove, addedMessagePeer: nil, addedMessageId: nil, isOutgoing: false)
++            })
++            deletedMessageIds.append(contentsOf: deleteIds.map { .messageId($0) })
++        }
+     }
+     
+     func applyUpdateMinAvailableMessage(_ id: MessageId) {
+diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageAnimatedStickerItemNode/BUILD b/submodules/TelegramUI/Components/Chat/ChatMessageAnimatedStickerItemNode/BUILD
+index 22010ec..f0ca67b 100644
+--- a/submodules/TelegramUI/Components/Chat/ChatMessageAnimatedStickerItemNode/BUILD
++++ b/submodules/TelegramUI/Components/Chat/ChatMessageAnimatedStickerItemNode/BUILD
+@@ -20,6 +20,7 @@ swift_library(
+         "//submodules/AccountContext",
+         "//submodules/MediaResources",
+         "//submodules/StickerResources",
++        "//submodules/Fgram:FgramCore",
+         "//submodules/ContextUI",
+         "//submodules/AnimatedStickerNode",
+         "//submodules/TelegramAnimatedStickerNode",
+diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageAnimatedStickerItemNode/Sources/ChatMessageAnimatedStickerItemNode.swift b/submodules/TelegramUI/Components/Chat/ChatMessageAnimatedStickerItemNode/Sources/ChatMessageAnimatedStickerItemNode.swift
+index 6b2da6e..7506a19 100644
+--- a/submodules/TelegramUI/Components/Chat/ChatMessageAnimatedStickerItemNode/Sources/ChatMessageAnimatedStickerItemNode.swift
++++ b/submodules/TelegramUI/Components/Chat/ChatMessageAnimatedStickerItemNode/Sources/ChatMessageAnimatedStickerItemNode.swift
+@@ -11,6 +11,7 @@ import Compression
+ import TextFormat
+ import AccountContext
+ import MediaResources
++import FgramCore
+ import StickerResources
+ import ContextUI
+ import AnimatedStickerNode
+@@ -858,7 +859,8 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
+     }
+         
+     override public func asyncLayout() -> (_ item: ChatMessageItem, _ params: ListViewItemLayoutParams, _ mergedTop: ChatMessageMerge, _ mergedBottom: ChatMessageMerge, _ dateHeaderAtBottom: ChatMessageHeaderSpec) -> (ListViewItemNodeLayout, (ListViewItemUpdateAnimation, ListViewItemApply, Bool) -> Void) {
+-        var displaySize = CGSize(width: 180.0, height: 180.0)
++        let fgramStickerScale = CGFloat(max(0.5, min(1.4, FgramSettingsStore.shared.current().messages.stickerSizeScale)))
++        var displaySize = CGSize(width: floor(180.0 * fgramStickerScale), height: floor(180.0 * fgramStickerScale))
+         let telegramFile = self.telegramFile
+         let emojiFile = self.emojiFile
+         let telegramDice = self.telegramDice
+@@ -897,7 +899,7 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
+             var imageBottomPadding: CGFloat = 0.0
+             var imageHorizontalOffset: CGFloat = 0.0
+             if !(telegramFile?.videoThumbnails.isEmpty ?? true) {
+-                displaySize = CGSize(width: 240.0, height: 240.0)
++                displaySize = CGSize(width: floor(240.0 * fgramStickerScale), height: floor(240.0 * fgramStickerScale))
+                 imageVerticalInset = -20.0
+                 imageHorizontalOffset = 12.0
+             }
+@@ -1494,7 +1496,7 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
+             }
+             
+             let reactions: ReactionsMessageAttribute
+-            if shouldDisplayInlineDateReactions(message: EngineMessage(item.message), isPremium: item.associatedData.isPremium, forceInline: item.associatedData.forceInlineReactions) {
++            if FgramSettingsStore.shared.current().messages.hideReactions || shouldDisplayInlineDateReactions(message: EngineMessage(item.message), isPremium: item.associatedData.isPremium, forceInline: item.associatedData.forceInlineReactions) {
+                 reactions = ReactionsMessageAttribute(canViewList: false, isTags: false, reactions: [], recentPeers: [], topPeers: [])
+             } else {
+                 reactions = mergedMessageReactions(attributes: item.message.attributes, isTags: item.message.areReactionsTags(accountPeerId: item.context.account.peerId)) ?? ReactionsMessageAttribute(canViewList: false, isTags: false, reactions: [], recentPeers: [], topPeers: [])
+@@ -1859,12 +1861,13 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
+                     let dateAndStatusFrame = CGRect(origin: CGPoint(x: max(displayLeftInset, updatedImageFrame.maxX - dateAndStatusSize.width - 4.0), y: updatedImageFrame.maxY - dateAndStatusSize.height - 4.0 + imageBottomPadding), size: dateAndStatusSize)
+                     animation.animator.updateFrame(layer: strongSelf.dateAndStatusNode.layer, frame: dateAndStatusFrame, completion: nil)
+                     dateAndStatusApply(animation)
++                    let showStickerTime = FgramSettingsStore.shared.current().messages.showStickerSendTime
+                     if case .customChatContents = item.associatedData.subject {
+                         strongSelf.dateAndStatusNode.isHidden = true
+-                    } else if hidesStatusForBubbleless {
+-                        strongSelf.hidesStatusWithoutBubbles = true
++                    } else if !showStickerTime {
++                        strongSelf.hidesStatusWithoutBubbles = hidesStatusForBubbleless
+                         strongSelf.dateAndStatusNode.isHidden = true
+-                    } else if strongSelf.hidesStatusWithoutBubbles {
++                    } else {
+                         strongSelf.hidesStatusWithoutBubbles = false
+                         strongSelf.dateAndStatusNode.isHidden = false
+                     }
+diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageBubbleItemNode/BUILD b/submodules/TelegramUI/Components/Chat/ChatMessageBubbleItemNode/BUILD
+index 860250c..dedf04d 100644
+--- a/submodules/TelegramUI/Components/Chat/ChatMessageBubbleItemNode/BUILD
++++ b/submodules/TelegramUI/Components/Chat/ChatMessageBubbleItemNode/BUILD
+@@ -34,6 +34,7 @@ swift_library(
+         "//submodules/WallpaperBackgroundNode",
+         "//submodules/ChatPresentationInterfaceState",
+         "//submodules/ChatMessageBackground",
++        "//submodules/Fgram:FgramCore",
+         "//submodules/TelegramUI/Components/AnimationCache",
+         "//submodules/TelegramUI/Components/MultiAnimationRenderer",
+         "//submodules/ComponentFlow",
+diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageBubbleItemNode/Sources/ChatMessageBubbleItemNode.swift b/submodules/TelegramUI/Components/Chat/ChatMessageBubbleItemNode/Sources/ChatMessageBubbleItemNode.swift
+index 6013f52..7c0821b 100644
+--- a/submodules/TelegramUI/Components/Chat/ChatMessageBubbleItemNode/Sources/ChatMessageBubbleItemNode.swift
++++ b/submodules/TelegramUI/Components/Chat/ChatMessageBubbleItemNode/Sources/ChatMessageBubbleItemNode.swift
+@@ -25,6 +25,7 @@ import TelegramStringFormatting
+ import WallpaperBackgroundNode
+ import ChatPresentationInterfaceState
+ import ChatMessageBackground
++import FgramCore
+ import AnimationCache
+ import MultiAnimationRenderer
+ import ComponentFlow
+@@ -515,7 +516,8 @@ private func contentNodeMessagesAndClassesForItem(_ item: ChatMessageItem) -> ([
+         }
+     }
+     
+-    if !reactionsAreInline && !hideAllAdditionalInfo, let reactionsAttribute = mergedMessageReactions(attributes: firstMessage.attributes, isTags: firstMessage.areReactionsTags(accountPeerId: item.context.account.peerId)), !reactionsAttribute.reactions.isEmpty {
++    let fgramHideReactions = FgramSettingsStore.shared.current().messages.hideReactions
++    if !fgramHideReactions && !reactionsAreInline && !hideAllAdditionalInfo, let reactionsAttribute = mergedMessageReactions(attributes: firstMessage.attributes, isTags: firstMessage.areReactionsTags(accountPeerId: item.context.account.peerId)), !reactionsAttribute.reactions.isEmpty {
+         if result.last?.1 == ChatMessageTextBubbleContentNode.self {
+         } else if item.bubbleStyle == .bubblelessCard && result.last?.1 != ChatMessageCommentFooterContentNode.self {
+             // Without bubbles a card keeps its reactions under its outline, as a message without a card does.
+@@ -553,7 +555,7 @@ private func contentNodeMessagesAndClassesForItem(_ item: ChatMessageItem) -> ([
+     // into a reactions footer above a comments row or after an album of files.
+     if item.bubbleStyle.isBubbleless && !reactionsAreInline && !isAction && !hideAllAdditionalInfo {
+         let statusReactionClasses: [AnyClass] = [ChatMessageTextBubbleContentNode.self, ChatMessageWebpageBubbleContentNode.self, ChatMessageRichDataBubbleContentNode.self, ChatMessageFactCheckBubbleContentNode.self, ChatMessageFileBubbleContentNode.self, ChatMessageGameBubbleContentNode.self, ChatMessageInvoiceBubbleContentNode.self, ChatMessageRestrictedBubbleContentNode.self]
+-        let hasReactions = mergedMessageReactions(attributes: firstMessage.attributes, isTags: firstMessage.areReactionsTags(accountPeerId: item.context.account.peerId))?.reactions.isEmpty == false
++        let hasReactions = !fgramHideReactions && (mergedMessageReactions(attributes: firstMessage.attributes, isTags: firstMessage.areReactionsTags(accountPeerId: item.context.account.peerId))?.reactions.isEmpty == false)
+         let endsWithComments = result.last?.1 == ChatMessageCommentFooterContentNode.self
+         switch chatMessageBubblelessReactionsPlacement(
+             style: item.bubbleStyle,
+@@ -2674,7 +2676,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
+         var bottomNodeMergeStatus: ChatMessageBubbleMergeStatus = mergedBottom.merged ? (incoming ? .Left : .Right) : .None(incoming ? .Incoming : .Outgoing)
+         
+         let bubbleReactions: ReactionsMessageAttribute
+-        if needReactions || forceReactionsOutside {
++        if (needReactions || forceReactionsOutside) && !FgramSettingsStore.shared.current().messages.hideReactions {
+             bubbleReactions = mergedMessageReactions(attributes: item.message.attributes, isTags: item.message.areReactionsTags(accountPeerId: item.context.account.peerId)) ?? ReactionsMessageAttribute(canViewList: false, isTags: false, reactions: [], recentPeers: [], topPeers: [])
+         } else {
+             bubbleReactions = ReactionsMessageAttribute(canViewList: false, isTags: false, reactions: [], recentPeers: [], topPeers: [])
+@@ -2952,7 +2954,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
+                 var viewCount: Int?
+                 var dateReplies = 0
+                 var starsCount: Int64?
+-                var dateReactionsAndPeers = mergedMessageReactionsAndPeers(accountPeerId: item.context.account.peerId, accountPeer: item.associatedData.accountPeer, message: message)
++                var dateReactionsAndPeers: ([MessageReaction], [EnginePeer]) = FgramSettingsStore.shared.current().messages.hideReactions ? ([], []) : mergedMessageReactionsAndPeers(accountPeerId: item.context.account.peerId, accountPeer: item.associatedData.accountPeer, message: message)
+                 if message.isRestricted(platform: "ios", contentSettings: item.context.currentContentSettings.with { $0 }) {
+                     dateReactionsAndPeers = ([], [])
+                 }
+@@ -4523,7 +4525,36 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
+         strongSelf.backgroundWallpaperNode.solidFill = bubbleFill
+         strongSelf.backgroundWallpaperNode.setType(type: backgroundType, theme: item.presentationData.theme, essentialGraphics: graphics, maskMode: strongSelf.backgroundMaskMode, backgroundNode: presentationContext.backgroundNode)
+         strongSelf.shadowNode.setType(type: backgroundType, hasWallpaper: hasWallpaper, graphics: graphics)
+-        
++
++        let fgramMessages = FgramSettingsStore.shared.current().messages
++        let isFgramDeleted = fgramMessages.showDeletedMessages && item.content.firstMessage.attributes.contains(where: { attr in
++            (attr as? DerivedDataMessageAttribute)?.data["fgram.del"] != nil
++        })
++        strongSelf.mainContextSourceNode.alpha = isFgramDeleted ? CGFloat(max(0.15, min(1.0, fgramMessages.deletedMessagesOpacity))) : 1.0
++
++        let bubbleAlpha: CGFloat
++        if fgramMessages.transparentMessages {
++            bubbleAlpha = 0.0
++        } else if fgramMessages.semiTransparentMessages {
++            bubbleAlpha = 0.45
++        } else {
++            bubbleAlpha = 1.0
++        }
++        strongSelf.backgroundNode.alpha = bubbleAlpha
++        strongSelf.backgroundWallpaperNode.alpha = bubbleAlpha
++        strongSelf.shadowNode.alpha = fgramMessages.transparentMessages ? 0.0 : bubbleAlpha
++        if fgramMessages.lightMessageBorder, case .none = backgroundType {
++            strongSelf.backgroundNode.layer.borderWidth = 0.0
++            strongSelf.backgroundNode.layer.borderColor = nil
++        } else if fgramMessages.lightMessageBorder {
++            strongSelf.backgroundNode.layer.borderWidth = 1.0
++            strongSelf.backgroundNode.layer.borderColor = UIColor(white: 1.0, alpha: 0.35).cgColor
++            strongSelf.backgroundNode.layer.cornerRadius = item.presentationData.chatBubbleCorners.mainRadius
++        } else {
++            strongSelf.backgroundNode.layer.borderWidth = 0.0
++            strongSelf.backgroundNode.layer.borderColor = nil
++        }
++
+         strongSelf.backgroundType = backgroundType
+         
+         let previousBackgroundFrame = strongSelf.backgroundNode.backgroundFrame
+@@ -6693,7 +6724,9 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
+                     case let .optionalAction(f):
+                         f()
+                     case let .openContextMenu(openContextMenu):
+-                        if canAddMessageReactions(message: EngineMessage(openContextMenu.tapMessage)) {
++                        if case .doubleTap = gesture, FgramSettingsStore.shared.current().messages.doubleTapToEdit, !openContextMenu.tapMessage.effectivelyIncoming(item.context.account.peerId) {
++                            item.controllerInteraction.setupEditMessage(openContextMenu.tapMessage.id, { _ in })
++                        } else if canAddMessageReactions(message: EngineMessage(openContextMenu.tapMessage)) {
+                             item.controllerInteraction.updateMessageReaction(openContextMenu.tapMessage, .default, false, nil)
+                         } else {
+                             item.controllerInteraction.openMessageContextMenu(openContextMenu.tapMessage, openContextMenu.selectAll, self, openContextMenu.subFrame, nil, nil)
+@@ -6702,7 +6735,9 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
+                 } else if case .tap = gesture {
+                     item.controllerInteraction.clickThroughMessage(self.view, location)
+                 } else if case .doubleTap = gesture {
+-                    if canAddMessageReactions(message: EngineMessage(item.message)) {
++                    if FgramSettingsStore.shared.current().messages.doubleTapToEdit, !item.message.effectivelyIncoming(item.context.account.peerId) {
++                        item.controllerInteraction.setupEditMessage(item.message.id, { _ in })
++                    } else if canAddMessageReactions(message: EngineMessage(item.message)) {
+                         item.controllerInteraction.updateMessageReaction(item.message, .default, false, nil)
+                     }
+                 }
+diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageDateAndStatusNode/BUILD b/submodules/TelegramUI/Components/Chat/ChatMessageDateAndStatusNode/BUILD
+index 7324e75..16a7ca1 100644
+--- a/submodules/TelegramUI/Components/Chat/ChatMessageDateAndStatusNode/BUILD
++++ b/submodules/TelegramUI/Components/Chat/ChatMessageDateAndStatusNode/BUILD
+@@ -21,6 +21,7 @@ swift_library(
+         "//submodules/AccountContext",
+         "//submodules/AppBundle",
+         "//submodules/TelegramStringFormatting",
++        "//submodules/Fgram:FgramCore",
+         "//submodules/TextFormat",
+         "//submodules/LocalizedPeerData",
+         "//submodules/Components/ReactionButtonListComponent",
+diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageDateAndStatusNode/Sources/ChatMessageDateAndStatusNode.swift b/submodules/TelegramUI/Components/Chat/ChatMessageDateAndStatusNode/Sources/ChatMessageDateAndStatusNode.swift
+index 67774e5..1a75ae0 100644
+--- a/submodules/TelegramUI/Components/Chat/ChatMessageDateAndStatusNode/Sources/ChatMessageDateAndStatusNode.swift
++++ b/submodules/TelegramUI/Components/Chat/ChatMessageDateAndStatusNode/Sources/ChatMessageDateAndStatusNode.swift
+@@ -13,6 +13,7 @@ import AnimationCache
+ import MultiAnimationRenderer
+ import TelegramStringFormatting
+ import StaticGlassBackground
++import FgramCore
+ 
+ private func maybeAddRotationAnimation(_ layer: CALayer, duration: Double) {
+     if let _ = layer.animation(forKey: "clockFrameAnimation") {
+@@ -867,7 +868,7 @@ public class ChatMessageDateAndStatusNode: ASDisplayNode {
+                     constrainedWidth: arguments.constrainedSize.width
+                 )
+             case let .trailingContent(contentWidth, reactionSettings):
+-                if let reactionSettings = reactionSettings, !reactionSettings.displayInline {
++                if let reactionSettings = reactionSettings, !reactionSettings.displayInline, !FgramSettingsStore.shared.current().messages.hideReactions {
+                     var totalReactionCount: Int = 0
+                     for reaction in arguments.reactions {
+                         totalReactionCount += Int(reaction.count)
+diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageDateAndStatusNode/Sources/StringForMessageTimestampStatus.swift b/submodules/TelegramUI/Components/Chat/ChatMessageDateAndStatusNode/Sources/StringForMessageTimestampStatus.swift
+index bf71cb2..b7dca9b 100644
+--- a/submodules/TelegramUI/Components/Chat/ChatMessageDateAndStatusNode/Sources/StringForMessageTimestampStatus.swift
++++ b/submodules/TelegramUI/Components/Chat/ChatMessageDateAndStatusNode/Sources/StringForMessageTimestampStatus.swift
+@@ -6,6 +6,7 @@ import TelegramStringFormatting
+ import TextFormat
+ import LocalizedPeerData
+ import AccountContext
++import FgramCore
+ 
+ public enum MessageTimestampStatusFormat {
+     case full
+@@ -258,5 +259,10 @@ public func stringForMessageTimestampStatus(
+         }
+     }
+     
++    if FgramSettingsStore.shared.current().messages.showDeletedMessages,
++       let derived = message.attributes.first(where: { $0 is DerivedDataMessageAttribute }) as? DerivedDataMessageAttribute,
++       derived.data["fgram.del"] != nil {
++        dateText = "удалено · \(dateText)"
++    }
+     return dateText
+ }
+diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageStickerItemNode/BUILD b/submodules/TelegramUI/Components/Chat/ChatMessageStickerItemNode/BUILD
+index 9498ab7..b1224e8 100644
+--- a/submodules/TelegramUI/Components/Chat/ChatMessageStickerItemNode/BUILD
++++ b/submodules/TelegramUI/Components/Chat/ChatMessageStickerItemNode/BUILD
+@@ -19,6 +19,7 @@ swift_library(
+         "//submodules/TextFormat",
+         "//submodules/AccountContext",
+         "//submodules/StickerResources",
++        "//submodules/Fgram:FgramCore",
+         "//submodules/ContextUI",
+         "//submodules/Markdown",
+         "//submodules/ShimmerEffect",
+diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageStickerItemNode/Sources/ChatMessageStickerItemNode.swift b/submodules/TelegramUI/Components/Chat/ChatMessageStickerItemNode/Sources/ChatMessageStickerItemNode.swift
+index 069165a..ca4ce21 100644
+--- a/submodules/TelegramUI/Components/Chat/ChatMessageStickerItemNode/Sources/ChatMessageStickerItemNode.swift
++++ b/submodules/TelegramUI/Components/Chat/ChatMessageStickerItemNode/Sources/ChatMessageStickerItemNode.swift
+@@ -29,6 +29,7 @@ import ChatMessageReactionsFooterContentNode
+ import ChatSwipeToReplyRecognizer
+ import ChatMessageSuggestedPostInfoNode
+ import StaticGlassBackground
++import FgramCore
+ 
+ private let nameFont = Font.medium(14.0)
+ private let inlineBotPrefixFont = Font.regular(14.0)
+@@ -440,7 +441,8 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
+     }
+     
+     override public func asyncLayout() -> (_ item: ChatMessageItem, _ params: ListViewItemLayoutParams, _ mergedTop: ChatMessageMerge, _ mergedBottom: ChatMessageMerge, _ dateHeaderAtBottom: ChatMessageHeaderSpec) -> (ListViewItemNodeLayout, (ListViewItemUpdateAnimation, ListViewItemApply, Bool) -> Void) {
+-        let displaySize = CGSize(width: 184.0, height: 184.0)
++        let fgramStickerScale = CGFloat(max(0.5, min(1.4, FgramSettingsStore.shared.current().messages.stickerSizeScale)))
++        let displaySize = CGSize(width: floor(184.0 * fgramStickerScale), height: floor(184.0 * fgramStickerScale))
+         let telegramFile = self.telegramFile
+         let layoutConstants = self.layoutConstants
+         let imageLayout = self.imageNode.asyncLayout()
+@@ -963,7 +965,7 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
+             }
+             
+             let reactions: ReactionsMessageAttribute
+-            if shouldDisplayInlineDateReactions(message: EngineMessage(item.message), isPremium: item.associatedData.isPremium, forceInline: item.associatedData.forceInlineReactions) {
++            if FgramSettingsStore.shared.current().messages.hideReactions || shouldDisplayInlineDateReactions(message: EngineMessage(item.message), isPremium: item.associatedData.isPremium, forceInline: item.associatedData.forceInlineReactions) {
+                 reactions = ReactionsMessageAttribute(canViewList: false, isTags: false, reactions: [], recentPeers: [], topPeers: [])
+             } else {
+                 reactions = mergedMessageReactions(attributes: item.message.attributes, isTags: item.message.areReactionsTags(accountPeerId: item.context.account.peerId)) ?? ReactionsMessageAttribute(canViewList: false, isTags: false, reactions: [], recentPeers: [], topPeers: [])
+@@ -1220,12 +1222,13 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
+                     
+                     animation.animator.updateFrame(layer: strongSelf.dateAndStatusNode.layer, frame: dateAndStatusFrame, completion: nil)
+                     dateAndStatusApply(animation)
++                    let showStickerTime = FgramSettingsStore.shared.current().messages.showStickerSendTime
+                     if case .customChatContents = item.associatedData.subject {
+                         strongSelf.dateAndStatusNode.isHidden = true
+-                    } else if hidesStatusForBubbleless {
+-                        strongSelf.hidesStatusWithoutBubbles = true
++                    } else if !showStickerTime {
++                        strongSelf.hidesStatusWithoutBubbles = hidesStatusForBubbleless
+                         strongSelf.dateAndStatusNode.isHidden = true
+-                    } else if strongSelf.hidesStatusWithoutBubbles {
++                    } else {
+                         strongSelf.hidesStatusWithoutBubbles = false
+                         strongSelf.dateAndStatusNode.isHidden = false
+                     }
+diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageTextBubbleContentNode/BUILD b/submodules/TelegramUI/Components/Chat/ChatMessageTextBubbleContentNode/BUILD
+index 8e91b8a..742ff25 100644
+--- a/submodules/TelegramUI/Components/Chat/ChatMessageTextBubbleContentNode/BUILD
++++ b/submodules/TelegramUI/Components/Chat/ChatMessageTextBubbleContentNode/BUILD
+@@ -16,6 +16,7 @@ swift_library(
+         "//submodules/Display",
+         "//submodules/TelegramCore",
+         "//submodules/TextFormat",
++        "//submodules/Fgram:FgramCore",
+         "//submodules/UrlEscaping",
+         "//submodules/TelegramUniversalVideoContent",
+         "//submodules/TextSelectionNode",
+diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageTextBubbleContentNode/Sources/ChatMessageTextBubbleContentNode.swift b/submodules/TelegramUI/Components/Chat/ChatMessageTextBubbleContentNode/Sources/ChatMessageTextBubbleContentNode.swift
+index 6ef950d..08e6706 100644
+--- a/submodules/TelegramUI/Components/Chat/ChatMessageTextBubbleContentNode/Sources/ChatMessageTextBubbleContentNode.swift
++++ b/submodules/TelegramUI/Components/Chat/ChatMessageTextBubbleContentNode/Sources/ChatMessageTextBubbleContentNode.swift
+@@ -28,6 +28,7 @@ import InteractiveTextComponent
+ import ShimmeringMask
+ import StreamingTextReveal
+ import WalletContext
++import FgramCore
+ 
+ private final class CachedChatMessageText {
+     let text: String
+@@ -360,7 +361,7 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
+                 }
+                 
+                 var rawText: String
+-                let attributedText: NSAttributedString
++                var attributedText: NSAttributedString
+                 var messageEntities: [MessageTextEntity]?
+                 
+                 var mediaDuration: Double? = nil
+@@ -634,6 +635,16 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
+                 // index `rawText`, not the string above, so indexing with them lands on the wrong
+                 // characters — or out of bounds.
+ 
++                if FgramSettingsStore.shared.current().messages.showOriginalTextInEdited,
++                   let derived = item.message.attributes.first(where: { $0 is DerivedDataMessageAttribute }) as? DerivedDataMessageAttribute,
++                   let origData = derived.data["fgram.orig"]?.data,
++                   let origText = String(data: origData, encoding: .utf8), !origText.isEmpty {
++                    let mutable = NSMutableAttributedString(attributedString: attributedText)
++                    let noteFont = item.presentationData.messageFont
++                    mutable.append(NSAttributedString(string: "\n\nИсходный текст:\n\(origText)", font: noteFont, textColor: messageTheme.secondaryTextColor))
++                    attributedText = mutable
++                }
++
+                 var customTruncationToken: ((UIFont, Bool) -> NSAttributedString?)?
+                 var maximumNumberOfLines: Int = 0
+                 if item.presentationData.isPreview {
+diff --git a/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift b/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift
+index b7dc2a9..2859550 100644
+--- a/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift
++++ b/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift
+@@ -5103,21 +5103,30 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+             }
+         }
+         
++        let fgramShowCounter = FgramSettingsStore.shared.current().messages.showCharacterCounter
++        let textCount = Int32(self.richTextInputNode?.text.count ?? 0)
+         if let presentationInterfaceState = self.presentationInterfaceState, let inputTextMaxLength {
+-            let textCount = Int32(self.richTextInputNode?.text.count ?? 0)
+             let counterColor: UIColor = textCount > inputTextMaxLength ? presentationInterfaceState.theme.chat.inputPanel.panelControlDestructiveColor : presentationInterfaceState.theme.chat.inputPanel.panelControlColor
+             
+             let remainingCount = max(-999, inputTextMaxLength - textCount)
+-            let counterText = remainingCount >= 5 ? "" : "\(remainingCount)"
++            let counterText: String
++            if fgramShowCounter {
++                counterText = "\(textCount)/\(inputTextMaxLength)"
++            } else {
++                counterText = remainingCount >= 5 ? "" : "\(remainingCount)"
++            }
+             self.counterTextNode.attributedText = NSAttributedString(string: counterText, font: counterFont, textColor: counterColor)
++        } else if fgramShowCounter && textCount > 0 {
++            let color = self.presentationInterfaceState?.theme.chat.inputPanel.panelControlColor ?? .gray
++            self.counterTextNode.attributedText = NSAttributedString(string: "\(textCount)", font: counterFont, textColor: color)
+         } else {
+             self.counterTextNode.attributedText = NSAttributedString(string: "", font: counterFont, textColor: .black)
+         }
+             
+-        let counterSize = self.counterTextNode.updateLayout(CGSize(width: 40.0, height: 40.0))
++        let counterSize = self.counterTextNode.updateLayout(CGSize(width: 80.0, height: 40.0))
+         let counterFrame = CGRect(origin: CGPoint(x: backgroundSize.width - 11.0 - counterSize.width, y: 4.0), size: CGSize(width: counterSize.width, height: counterSize.height))
+         transition.updateFrame(node: self.counterTextNode, frame: counterFrame)
+-        transition.updateAlpha(node: self.counterTextNode, alpha: backgroundSize.height > 50.0 ? 1.0 : 0.0)
++        transition.updateAlpha(node: self.counterTextNode, alpha: ((fgramShowCounter && textCount > 0) || backgroundSize.height > 50.0) ? 1.0 : 0.0)
+     }
+     
+     private func installEmojiSuggestionPreviewGesture(hostView: UIView) {
+@@ -5672,7 +5681,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+     public func chatInputTextNodeShouldReturn(modifierFlags: UIKeyModifierFlags) -> Bool {
+         var shouldSendMessage = false
+         if self.sendActionButtons.sendButton.supernode != nil && !self.sendActionButtons.sendButton.isHidden && !self.sendActionButtons.sendContainerNode.alpha.isZero {
+-            if let context = self.context, context.sharedContext.currentChatSettings.with({ $0 }).sendWithCmdEnter {
++            if !FgramSettingsStore.shared.current().messages.sendWithReturnKey, let context = self.context, context.sharedContext.currentChatSettings.with({ $0 }).sendWithCmdEnter {
+                 if modifierFlags.contains(.command) {
+                     shouldSendMessage = true
+                 }
+@@ -6272,6 +6281,11 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+             return false
+         }
+ 
++        if FgramSettingsStore.shared.current().messages.sendWithReturnKey && text == "\n" && self.sendActionButtons.sendButton.supernode != nil && !self.sendActionButtons.sendButton.isHidden && !self.sendActionButtons.sendContainerNode.alpha.isZero {
++            self.sendButtonPressed()
++            return false
++        }
++
+         self.updateActivity()
+         
+         var cleanText = text
+diff --git a/submodules/TelegramUI/Components/ChatMediaSend/BUILD b/submodules/TelegramUI/Components/ChatMediaSend/BUILD
+index 68c5295..a60412e 100644
+--- a/submodules/TelegramUI/Components/ChatMediaSend/BUILD
++++ b/submodules/TelegramUI/Components/ChatMediaSend/BUILD
+@@ -23,6 +23,7 @@ swift_library(
+         "//submodules/LegacyMediaPickerUI",
+         "//submodules/TextFormat",
+         "//submodules/ImageCompression",
++        "//submodules/Fgram:FgramCore",
+         "//submodules/TelegramUI/Components/MediaAssetsContext",
+     ],
+     visibility = [
+diff --git a/submodules/TelegramUI/Components/ChatMediaSend/Sources/ChatMediaSendMessages.swift b/submodules/TelegramUI/Components/ChatMediaSend/Sources/ChatMediaSendMessages.swift
+index 939eb57..e96f7a1 100644
+--- a/submodules/TelegramUI/Components/ChatMediaSend/Sources/ChatMediaSendMessages.swift
++++ b/submodules/TelegramUI/Components/ChatMediaSend/Sources/ChatMediaSendMessages.swift
+@@ -8,6 +8,7 @@ import TextFormat
+ import ImageCompression
+ import LocalMediaResources
+ import MediaEditor
++import FgramCore
+ 
+ struct ChatMediaSendCaption {
+     let text: String
+@@ -112,7 +113,8 @@ func chatMediaSendRenderedImageMedia(image: UIImage, nominalDimensions: PixelDim
+     defer {
+         EngineTempBox.shared.dispose(tempFile)
+     }
+-    guard let scaledImageData = compressImageToJPEG(scaledImage, quality: 0.6, tempFilePath: tempFile.path) else {
++    let fgramPhotoQuality = Float(max(40, min(100, FgramSettingsStore.shared.current().messages.photoQualityPercent))) / 100.0
++    guard let scaledImageData = compressImageToJPEG(scaledImage, quality: fgramPhotoQuality, tempFilePath: tempFile.path) else {
+         return nil
+     }
+     let _ = try? scaledImageData.write(to: URL(fileURLWithPath: tempFilePath))
+diff --git a/submodules/TelegramUI/Sources/Chat/ChatControllerOpenViewOnceMediaMessage.swift b/submodules/TelegramUI/Sources/Chat/ChatControllerOpenViewOnceMediaMessage.swift
+index a40fe91..ab55918 100644
+--- a/submodules/TelegramUI/Sources/Chat/ChatControllerOpenViewOnceMediaMessage.swift
++++ b/submodules/TelegramUI/Sources/Chat/ChatControllerOpenViewOnceMediaMessage.swift
+@@ -98,6 +98,7 @@ import PeerSelectionController
+ import SaveToCameraRoll
+ import ChatMessageDateAndStatusNode
+ import ReplyAccessoryPanelNode
++import FgramCore
+ import TextSelectionNode
+ import ChatMessagePollBubbleContentNode
+ import ChatMessageItem
+@@ -147,7 +148,34 @@ extension ChatControllerImpl {
+                             presentImpl?(c)
+                         }
+                     )),
+-                    items: .single(ContextController.Items(content: .list([]))),
++                    items: FgramSettingsStore.shared.current().messages.saveOneTimeMedia ? .single(ContextController.Items(content: .list([
++                        .action(ContextMenuActionItem(text: "Сохранить", icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Download"), color: theme.contextMenu.primaryColor) }, action: { [weak self] _, f in
++                            f(.dismissWithoutContent)
++                            guard let self, let media = message.media.first else {
++                                return
++                            }
++                            let _ = (SaveToCameraRoll.fetchMediaData(context: self.context, userLocation: .peer(message.id.peerId), mediaReference: .message(message: MessageReference(message._asMessage()), media: media))
++                            |> deliverOnMainQueue).start(next: { [weak self] state, isImage in
++                                guard let self, case let .data(data) = state, data.isComplete else {
++                                    return
++                                }
++                                if let file = media as? TelegramMediaFile, file.isVoice {
++                                    let exportUrl = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("voice_\(message.id.id).ogg")
++                                    let _ = try? FileManager.default.removeItem(at: exportUrl)
++                                    let _ = try? FileManager.default.copyItem(at: URL(fileURLWithPath: data.path), to: exportUrl)
++                                    let activity = UIActivityViewController(activityItems: [exportUrl], applicationActivities: nil)
++                                    self.present(activity, in: .window(.root))
++                                } else {
++                                    let _ = (SaveToCameraRoll.saveToCameraRoll(context: self.context, userLocation: .peer(message.id.peerId), mediaReference: .message(message: MessageReference(message._asMessage()), media: media))
++                                    |> deliverOnMainQueue).start(completed: { [weak self] in
++                                        guard let self else { return }
++                                        self.present(UndoOverlayController(presentationData: self.presentationData, content: .mediaSaved(text: self.presentationData.strings.Gallery_ImageSaved), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
++                                    })
++                                }
++                                let _ = isImage
++                            })
++                        }))
++                    ]))) : .single(ContextController.Items(content: .list([]))),
+                     closeActionTitle: isIncoming ? self.presentationData.strings.Chat_PlayOnceMesasgeCloseAndDelete : self.presentationData.strings.Chat_PlayOnceMesasgeClose,
+                     closeAction: { [weak self] in
+                         if let self {
+diff --git a/submodules/TelegramUI/Sources/ChatController.swift b/submodules/TelegramUI/Sources/ChatController.swift
+index 51ea8df..0209460 100644
+--- a/submodules/TelegramUI/Sources/ChatController.swift
++++ b/submodules/TelegramUI/Sources/ChatController.swift
+@@ -11263,7 +11263,10 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+         guard let contentData = self.contentData else {
+             return
+         }
+-        self.chatDisplayNode.historyNode.offerNextChannelToRead = contentData.state.offerNextChannelToRead && self.presentationInterfaceState.interfaceState.selectionState == nil
++        let nextChannelToRead = self.chatDisplayNode.historyNode.nextChannelToRead
++        let fgramMessages = FgramSettingsStore.shared.current().messages
++        let blockedByFgram = nextChannelToRead.map { ($0.threadData != nil && fgramMessages.disableTopicSwipes) || ($0.threadData == nil && fgramMessages.disableChannelSwipes) } ?? false
++        self.chatDisplayNode.historyNode.offerNextChannelToRead = !blockedByFgram && contentData.state.offerNextChannelToRead && self.presentationInterfaceState.interfaceState.selectionState == nil
+     }
+     
+     func displayGiveawayStatusInfo(messageId: EngineMessage.Id, giveawayInfo: PremiumGiveawayInfo) {
+diff --git a/submodules/TelegramUI/Sources/ChatControllerNode.swift b/submodules/TelegramUI/Sources/ChatControllerNode.swift
+index ea9b3ab..0940b11 100644
+--- a/submodules/TelegramUI/Sources/ChatControllerNode.swift
++++ b/submodules/TelegramUI/Sources/ChatControllerNode.swift
+@@ -33,6 +33,8 @@ import ChatOverscrollControl
+ import ChatInputPanelNode
+ import ChatInputContextPanelNode
+ import ChatSendMessageActionUI
++import FgramCore
++import FgramPluginEngine
+ import TextSelectionNode
+ import ReplyAccessoryPanelNode
+ import SuggestPostAccessoryPanelNode
+@@ -5856,7 +5858,16 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
+                                 bubbleUpEmojiOrStickersets.removeAll()
+                             }
+                             
+-                            messages.append(.message(text: text.string, attributes: attributes, inlineStickers: inlineStickers, mediaReference: mediaReference, threadId: self.chatLocation.threadId, replyToMessageId: self.chatPresentationInterfaceState.interfaceState.replyMessageSubject?.subjectModel, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: bubbleUpEmojiOrStickersets))
++                            var effectivePieceText = text.string
++                            if FgramSettingsStore.shared.current().plugins.enabled {
++                                let peerIdVal = self.chatLocation.peerId?.id._internalGetInt64Value() ?? 0
++                                let pluginResult = FgramPluginEngine.shared.dispatchOutgoingMessage(FgramOutgoingContext(text: effectivePieceText, peerId: peerIdVal))
++                                if pluginResult.cancelled {
++                                    continue
++                                }
++                                effectivePieceText = pluginResult.text
++                            }
++                            messages.append(.message(text: effectivePieceText, attributes: attributes, inlineStickers: inlineStickers, mediaReference: mediaReference, threadId: self.chatLocation.threadId, replyToMessageId: self.chatPresentationInterfaceState.interfaceState.replyMessageSubject?.subjectModel, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: bubbleUpEmojiOrStickersets))
+                             mediaReference = nil
+                         }
+                     }
+diff --git a/submodules/TelegramUI/Sources/ChatHistoryListNode.swift b/submodules/TelegramUI/Sources/ChatHistoryListNode.swift
+index 8ca5944..1b36e1f 100644
+--- a/submodules/TelegramUI/Sources/ChatHistoryListNode.swift
++++ b/submodules/TelegramUI/Sources/ChatHistoryListNode.swift
+@@ -33,6 +33,7 @@ import CoreList
+ import ChatMessageItemImpl
+ import ChatMessageItemView
+ import ChatMessageItemCommon
++import FgramCore
+ import ChatMessageBubbleItemNode
+ import ChatMessageTransitionNode
+ import ChatControllerInteraction
+@@ -1475,7 +1476,9 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
+             let overscrollActionDrag = strongSelf.overscrollActionDrag
+             strongSelf.overscrollActionDrag = nil
+             let expandProgress = strongSelf.currentOverscrollExpandProgress
+-            let firesOverscrollAction = strongSelf.offerNextChannelToRead && overscrollActionDrag?.firesOnRelease(expandProgress: expandProgress) == true
++            let fgramMessages = FgramSettingsStore.shared.current().messages
++            let blockedSwipeByFgram = strongSelf.nextChannelToRead.map { ($0.threadData != nil && fgramMessages.disableTopicSwipes) || ($0.threadData == nil && fgramMessages.disableChannelSwipes) } ?? false
++            let firesOverscrollAction = !blockedSwipeByFgram && strongSelf.offerNextChannelToRead && overscrollActionDrag?.firesOnRelease(expandProgress: expandProgress) == true
+             if firesOverscrollAction {
+                 strongSelf.currentOverscrollExpandProgress = 0.0
+                 if let nextChannelToRead = strongSelf.nextChannelToRead {
+@@ -2348,7 +2351,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
+                     let rawTransition = preparedChatHistoryViewTransition(from: previous, to: processedView, reason: reason, reverse: false, chatLocation: chatLocation, source: source, controllerInteraction: controllerInteraction, scrollPosition: nil, scrollAnimationCurve: nil, initialData: initialData?.initialData, keyboardButtonsMessage: nil, cachedData: initialData?.cachedData, cachedDataMessages: initialData?.cachedDataMessages, readStateData: initialData?.readStateData, flashIndicators: false, updatedMessageSelection: previousSelectedMessages != selectedMessages, messageTransitionNode: messageTransitionNode(), allUpdated: false)
+                     var mappedTransition = mappedChatHistoryViewListTransition(context: context, chatLocation: chatLocation, associatedData: previousViewValue.associatedData, controllerInteraction: controllerInteraction, mode: mode, lastHeaderId: 0, isSavedMusic: isSavedMusic, canReorder: canReorder, richMessageQueueId: richMessageQueueId, animateFromPreviousFilter: resetScrolling, transition: rawTransition, systemStyle: systemStyle)
+                     
+-                    if disableAnimations {
++                    if disableAnimations || (FgramSettingsStore.shared.current().messages.disableDeleteAnimation && !mappedTransition.deleteItems.isEmpty) {
+                         mappedTransition.options.remove(.AnimateInsertion)
+                         mappedTransition.options.remove(.AnimateAlpha)
+                         mappedTransition.options.remove(.AnimateTopItemPosition)
+@@ -2827,7 +2830,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
+                 }
+                 var mappedTransition = mappedChatHistoryViewListTransition(context: context, chatLocation: chatLocation, associatedData: associatedData, controllerInteraction: controllerInteraction, mode: mode, lastHeaderId: lastHeaderId, isSavedMusic: isSavedMusic, canReorder: processedView.filteredEntries.count > 1 && canReorder, richMessageQueueId: richMessageQueueId, animateFromPreviousFilter: resetScrolling, transition: rawTransition, systemStyle: systemStyle)
+                 
+-                if disableAnimations {
++                if disableAnimations || (FgramSettingsStore.shared.current().messages.disableDeleteAnimation && !mappedTransition.deleteItems.isEmpty) {
+                     mappedTransition.options.remove(.AnimateInsertion)
+                     mappedTransition.options.remove(.AnimateAlpha)
+                     mappedTransition.options.remove(.AnimateTopItemPosition)
+@@ -4653,7 +4656,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
+         self.currentDeleteAnimationCorrelationIds.formUnion(expiredMessageStableIds)
+         
+         var appliedDeleteAnimationCorrelationIds = Set<UInt32>()
+-        if !self.currentDeleteAnimationCorrelationIds.isEmpty && self.allowDustEffect {
++        if !self.currentDeleteAnimationCorrelationIds.isEmpty && self.allowDustEffect && !FgramSettingsStore.shared.current().messages.disableDeleteAnimation {
+             var foundItemNodes: [ChatMessageItemView] = []
+             self.forEachItemNode { itemNode in
+                 if let itemNode = itemNode as? ChatMessageItemView, let item = itemNode.item {
+diff --git a/submodules/TelegramUI/Sources/PreparedChatHistoryViewTransition.swift b/submodules/TelegramUI/Sources/PreparedChatHistoryViewTransition.swift
+index 7997b75..7abef67 100644
+--- a/submodules/TelegramUI/Sources/PreparedChatHistoryViewTransition.swift
++++ b/submodules/TelegramUI/Sources/PreparedChatHistoryViewTransition.swift
+@@ -1,4 +1,5 @@
+ import Foundation
++import FgramCore
+ import SwiftSignalKit
+ import TelegramCore
+ import Display
+@@ -141,8 +142,12 @@ func preparedChatHistoryViewTransition(from fromView: ChatHistoryView?, to toVie
+             let _ = options.insert(.PreferSynchronousResourceLoading)
+         }
+     case .InteractiveChanges:
+-        let _ = options.insert(.AnimateAlpha)
+-        let _ = options.insert(.AnimateInsertion)
++        if !mergeResult.deleteIndices.isEmpty && FgramSettingsStore.shared.current().messages.disableDeleteAnimation {
++            let _ = options.insert(.Synchronous)
++        } else {
++            let _ = options.insert(.AnimateAlpha)
++            let _ = options.insert(.AnimateInsertion)
++        }
+         
+         for (index, _, _) in mergeResult.indicesAndItems.sorted(by: { $0.0 > $1.0 }) {
+             let adjustedIndex = updatedCount - 1 - index
+diff --git a/submodules/TelegramUI/Sources/TelegramRootController.swift b/submodules/TelegramUI/Sources/TelegramRootController.swift
+index 502dec2..7463674 100644
+--- a/submodules/TelegramUI/Sources/TelegramRootController.swift
++++ b/submodules/TelegramUI/Sources/TelegramRootController.swift
+@@ -2,6 +2,7 @@ import Foundation
+ import UIKit
+ import Display
+ import FgramCore
++import FgramPluginEngine
+ import AsyncDisplayKit
+ import TelegramCore
+ import SwiftSignalKit
+@@ -130,6 +131,10 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
+         })
+         
+         if context.sharedContext.applicationBindings.isMainApp {
++            let pluginSettings = FgramSettingsStore.shared.current().plugins
++            if pluginSettings.enabled && !pluginSettings.enabledPluginIds.isEmpty {
++                FgramPluginEngine.shared.loadInstalledPlugins(enabledIds: pluginSettings.enabledPluginIds)
++            }
+             self.applicationInFocusDisposable = (context.sharedContext.applicationBindings.applicationIsActive
+             |> distinctUntilChanged
+             |> deliverOn(Queue.mainQueue())).startStrict(next: { value in
+diff --git a/submodules/TextFormat/BUILD b/submodules/TextFormat/BUILD
+index ae2c442..133bba1 100644
+--- a/submodules/TextFormat/BUILD
++++ b/submodules/TextFormat/BUILD
+@@ -19,6 +19,7 @@ swift_library(
+         "//submodules/Markdown:Markdown",
+         "//submodules/Emoji:Emoji",
+         "//third-party/libprisma",
++        "//submodules/Fgram:FgramCore",
+     ],
+     visibility = [
+         "//visibility:public",
+diff --git a/submodules/TextFormat/Sources/DateFormat.swift b/submodules/TextFormat/Sources/DateFormat.swift
+index e967c93..e281b81 100644
+--- a/submodules/TextFormat/Sources/DateFormat.swift
++++ b/submodules/TextFormat/Sources/DateFormat.swift
+@@ -2,6 +2,7 @@ import Foundation
+ import TelegramCore
+ import TelegramPresentationData
+ import TelegramUIPreferences
++import FgramCore
+ 
+ public func stringForEntityFormattedDate(timestamp: Int32, format: MessageTextEntityType.DateTimeFormat, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat) -> String {
+     switch format {
+@@ -139,8 +140,8 @@ public func stringForMessageTimestamp(timestamp: Int32, dateTimeFormat: Presenta
+     } else {
+         gmtime_r(&t, &timeinfo)
+     }
+-    
+-    return stringForShortTimestamp(hours: timeinfo.tm_hour, minutes: timeinfo.tm_min, seconds: withSeconds ? timeinfo.tm_sec : nil, dateTimeFormat: dateTimeFormat)
++    let effectiveWithSeconds = withSeconds || FgramSettingsStore.shared.current().messages.showSecondsInTimestamp
++    return stringForShortTimestamp(hours: timeinfo.tm_hour, minutes: timeinfo.tm_min, seconds: effectiveWithSeconds ? timeinfo.tm_sec : nil, dateTimeFormat: dateTimeFormat)
+ }
+ 
+ public func stringForShortDate(timestamp: Int32, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat, withTime: Bool = true) -> String {

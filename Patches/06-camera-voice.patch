@@ -1,0 +1,496 @@
+diff --git a/submodules/LegacyMediaPickerUI/BUILD b/submodules/LegacyMediaPickerUI/BUILD
+index 1c87ac2..6ceb98b 100644
+--- a/submodules/LegacyMediaPickerUI/BUILD
++++ b/submodules/LegacyMediaPickerUI/BUILD
+@@ -25,6 +25,7 @@ swift_library(
+         "//submodules/ContextUI:ContextUI",
+         "//submodules/MimeTypes:MimeTypes",
+         "//submodules/LocalMediaResources:LocalMediaResources",
++        "//submodules/Fgram:FgramCore",
+         "//submodules/SearchPeerMembers:SearchPeerMembers",
+         "//submodules/SaveToCameraRoll:SaveToCameraRoll",
+         "//submodules/AnimatedStickerNode:AnimatedStickerNode",
+diff --git a/submodules/LegacyMediaPickerUI/Sources/LegacyMediaPickers.swift b/submodules/LegacyMediaPickerUI/Sources/LegacyMediaPickers.swift
+index 88add5f..e60ebe6 100644
+--- a/submodules/LegacyMediaPickerUI/Sources/LegacyMediaPickers.swift
++++ b/submodules/LegacyMediaPickerUI/Sources/LegacyMediaPickers.swift
+@@ -14,6 +14,37 @@ import LocalMediaResources
+ import LegacyUI
+ import TextFormat
+ import Photos
++import ImageIO
++import FgramCore
++
++private func fgramStripImageMetadataIfNeeded(at path: String, mimeType: String) -> String {
++    guard FgramSettingsStore.shared.current().camera.stripMetadata,
++          mimeType.hasPrefix("image/"),
++          let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
++          let uti = CGImageSourceGetType(source) else {
++        return path
++    }
++    let cleanPath = NSTemporaryDirectory() + "fgram-clean-\(UUID().uuidString).dat"
++    guard let destination = CGImageDestinationCreateWithURL(URL(fileURLWithPath: cleanPath) as CFURL, uti, 1, nil) else {
++        return path
++    }
++    let preservedProps = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
++    var strippedProps: [CFString: Any] = [
++        kCGImagePropertyExifDictionary: kCFNull,
++        kCGImagePropertyGPSDictionary: kCFNull,
++        kCGImagePropertyTIFFDictionary: kCFNull,
++        kCGImagePropertyIPTCDictionary: kCFNull,
++        kCGImagePropertyMakerAppleDictionary: kCFNull,
++    ]
++    if let orientation = preservedProps?[kCGImagePropertyOrientation] {
++        strippedProps[kCGImagePropertyOrientation] = orientation
++    }
++    CGImageDestinationAddImageFromSource(destination, source, 0, strippedProps as CFDictionary)
++    if CGImageDestinationFinalize(destination) {
++        return cleanPath
++    }
++    return path
++}
+ 
+ public func guessMimeTypeByFileExtension(_ ext: String) -> String {
+     return TGMimeTypeMap.mimeType(forExtension: ext) ?? "application/binary"
+@@ -704,10 +735,11 @@ public func legacyAssetPickerEnqueueMessages(
+                                         }
+                                     }
+                                     
++                                    let effectivePath = fgramStripImageMetadataIfNeeded(at: path, mimeType: mimeType)
+                                     var randomId: Int64 = 0
+                                     arc4random_buf(&randomId, 8)
+-                                    let resource = LocalFileReferenceMediaResource(localFilePath: path, randomId: randomId)
+-                                    let media = TelegramMediaFile(fileId: EngineMedia.Id(namespace: Namespaces.Media.LocalFile, id: randomId), partialReference: nil, resource: resource, previewRepresentations: previewRepresentations, videoThumbnails: [], immediateThumbnailData: nil, mimeType: mimeType, size: engineFileSize(path), attributes: [.FileName(fileName: name)], alternativeRepresentations: [])
++                                    let resource = LocalFileReferenceMediaResource(localFilePath: effectivePath, randomId: randomId)
++                                    let media = TelegramMediaFile(fileId: EngineMedia.Id(namespace: Namespaces.Media.LocalFile, id: randomId), partialReference: nil, resource: resource, previewRepresentations: previewRepresentations, videoThumbnails: [], immediateThumbnailData: nil, mimeType: mimeType, size: engineFileSize(effectivePath), attributes: [.FileName(fileName: name)], alternativeRepresentations: [])
+                                     
+                                     var attributes: [EngineMessage.Attribute] = []
+                                     let text = trimChatInputText(convertMarkdownToAttributes(caption ?? NSAttributedString()))
+diff --git a/submodules/LocalMediaResources/BUILD b/submodules/LocalMediaResources/BUILD
+index cc0d5b7..2b56b90 100644
+--- a/submodules/LocalMediaResources/BUILD
++++ b/submodules/LocalMediaResources/BUILD
+@@ -13,6 +13,7 @@ swift_library(
+         "//submodules/SSignalKit/SwiftSignalKit:SwiftSignalKit",
+         "//submodules/TelegramCore:TelegramCore",
+         "//submodules/ImageCompression:ImageCompression",
++        "//submodules/Fgram:FgramCore",
+         "//submodules/PersistentStringHash:PersistentStringHash",
+     ],
+     visibility = [
+diff --git a/submodules/LocalMediaResources/Sources/FetchPhotoLibraryImageResource.swift b/submodules/LocalMediaResources/Sources/FetchPhotoLibraryImageResource.swift
+index fe3d654..887821b 100644
+--- a/submodules/LocalMediaResources/Sources/FetchPhotoLibraryImageResource.swift
++++ b/submodules/LocalMediaResources/Sources/FetchPhotoLibraryImageResource.swift
+@@ -6,6 +6,7 @@ import TelegramCore
+ import ImageCompression
+ import Accelerate.vImage
+ import CoreImage
++import FgramCore
+ 
+ private final class RequestId {
+     var id: PHImageRequestID?
+@@ -130,7 +131,7 @@ public func fetchPhotoLibraryResource(localIdentifier: String, width: Int32?, he
+             
+             var targetSize = PHImageManagerMaximumSize
+             //TODO: figure out how to manually read and resize some weird 10-bit heif photos from third-party cameras
+-            if useExif, min(asset.pixelWidth, asset.pixelHeight) > 3800 {
++            if useExif && !FgramSettingsStore.shared.current().camera.stripMetadata, min(asset.pixelWidth, asset.pixelHeight) > 3800 {
+                 func encodeText(string: String, key: Int16) -> String {
+                     let nsString = string as NSString
+                     let result = NSMutableString()
+diff --git a/submodules/MediaPickerUI/BUILD b/submodules/MediaPickerUI/BUILD
+index 480fa9a..b6af9d5 100644
+--- a/submodules/MediaPickerUI/BUILD
++++ b/submodules/MediaPickerUI/BUILD
+@@ -16,6 +16,7 @@ swift_library(
+         "//submodules/TelegramCore:TelegramCore",
+         "//submodules/TelegramPresentationData:TelegramPresentationData",
+         "//submodules/TelegramUIPreferences:TelegramUIPreferences",
++        "//submodules/Fgram:FgramCore",
+         "//submodules/AccountContext:AccountContext",
+         "//submodules/TelegramStringFormatting:TelegramStringFormatting",
+         "//submodules/AppBundle:AppBundle",
+diff --git a/submodules/MediaPickerUI/Sources/MediaPickerScreen.swift b/submodules/MediaPickerUI/Sources/MediaPickerScreen.swift
+index 9b8d11d..71d284c 100644
+--- a/submodules/MediaPickerUI/Sources/MediaPickerScreen.swift
++++ b/submodules/MediaPickerUI/Sources/MediaPickerScreen.swift
+@@ -7,6 +7,7 @@ import SwiftSignalKit
+ import AccountContext
+ import TelegramPresentationData
+ import TelegramUIPreferences
++import FgramCore
+ import TelegramStringFormatting
+ import MergeLists
+ import Photos
+@@ -902,7 +903,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+                 self.avatarEditorPreviewView = avatarEditorPreviewView
+             }
+             
+-            let cameraCellSubject = controller.subject.cameraCellSubject
++            let cameraCellSubject: MediaPickerCameraCellSubject = FgramSettingsStore.shared.current().camera.cameraInGallery ? controller.subject.cameraCellSubject : .noCamera
+             #if targetEnvironment(simulator)
+             let isSimulator = true
+             #else
+@@ -984,7 +985,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+                         isDualEnabled: false,
+                         audio: false,
+                         photo: true,
+-                        metadata: true,
++                        metadata: !FgramSettingsStore.shared.current().camera.stripMetadata,
+                         captureMode: .photo
+                     ),
+                     previewView: cameraPreviewView,
+@@ -1322,7 +1323,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+                 } else if case let .noAccess(previousCameraAccess) = previousState, previousCameraAccess != cameraAccess {
+                     updateLayout = true
+                 }
+-                if case .notDetermined = cameraAccess, !self.requestedCameraAccess, mediaPickerRequestsCameraAccess(subject: controller.subject.cameraCellSubject) {
++                if FgramSettingsStore.shared.current().camera.cameraInGallery, case .notDetermined = cameraAccess, !self.requestedCameraAccess, mediaPickerRequestsCameraAccess(subject: controller.subject.cameraCellSubject) {
+                     self.requestedCameraAccess = true
+                     self.mediaAssetsContext.requestCameraAccess()
+                 }
+@@ -1369,7 +1370,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+                     }
+                     #endif
+                     
+-                    if !stories, case .notDetermined = cameraAccess, !self.requestedCameraAccess, mediaPickerRequestsCameraAccess(subject: controller.subject.cameraCellSubject) {
++                    if FgramSettingsStore.shared.current().camera.cameraInGallery, !stories, case .notDetermined = cameraAccess, !self.requestedCameraAccess, mediaPickerRequestsCameraAccess(subject: controller.subject.cameraCellSubject) {
+                         self.requestedCameraAccess = true
+                         self.mediaAssetsContext.requestCameraAccess()
+                     }
+diff --git a/submodules/TelegramAudio/BUILD b/submodules/TelegramAudio/BUILD
+index 9153949..d0e72bb 100644
+--- a/submodules/TelegramAudio/BUILD
++++ b/submodules/TelegramAudio/BUILD
+@@ -13,6 +13,7 @@ swift_library(
+     ],
+     deps = [
+         "//submodules/SSignalKit/SwiftSignalKit:SwiftSignalKit",
++        "//submodules/Fgram:FgramCore",
+     ],
+     visibility = [
+         "//visibility:public",
+diff --git a/submodules/TelegramAudio/Sources/AudioSessionBackend.swift b/submodules/TelegramAudio/Sources/AudioSessionBackend.swift
+index 38dd7c3..29dc1be 100644
+--- a/submodules/TelegramAudio/Sources/AudioSessionBackend.swift
++++ b/submodules/TelegramAudio/Sources/AudioSessionBackend.swift
+@@ -1,5 +1,6 @@
+ import Foundation
+ import AVFoundation
++import FgramCore
+ 
+ // Everything that touches `AVAudioSession` on behalf of the `ManagedAudioSession` implementations.
+ // The route and output-mode code is shared by both, so they route identically.
+@@ -461,6 +462,12 @@ func applyAudioSessionOutputMode(_ outputMode: AudioSessionOutputMode, type: Man
+                 try AVAudioSession.sharedInstance().overrideOutputAudioPort(.none)
+         }
+     }
++
++    if FgramSettingsStore.shared.current().voice.useBuiltInMic, type.isRecord {
++        if let builtInRoute = AVAudioSession.sharedInstance().availableInputs?.first(where: { $0.portType == .builtInMic }) {
++            let _ = try? AVAudioSession.sharedInstance().setPreferredInput(builtInRoute)
++        }
++    }
+ }
+ 
+ /// The `AVAudioSession` operations `ConcurrentManagedAudioSession` performs, so its tests can
+diff --git a/submodules/TelegramUI/Components/CameraScreen/BUILD b/submodules/TelegramUI/Components/CameraScreen/BUILD
+index 7d7c7fc..717728a 100644
+--- a/submodules/TelegramUI/Components/CameraScreen/BUILD
++++ b/submodules/TelegramUI/Components/CameraScreen/BUILD
+@@ -57,6 +57,7 @@ swift_library(
+         "//submodules/Display",
+         "//submodules/TelegramCore",
+         "//submodules/MetalEngine",
++        "//submodules/Fgram:FgramCore",
+         "//submodules/SSignalKit/SwiftSignalKit",
+         "//submodules/ComponentFlow",
+         "//submodules/Components/ViewControllerComponent",
+diff --git a/submodules/TelegramUI/Components/CameraScreen/Sources/CameraScreen.swift b/submodules/TelegramUI/Components/CameraScreen/Sources/CameraScreen.swift
+index 790b0ab..407a45c 100644
+--- a/submodules/TelegramUI/Components/CameraScreen/Sources/CameraScreen.swift
++++ b/submodules/TelegramUI/Components/CameraScreen/Sources/CameraScreen.swift
+@@ -28,6 +28,7 @@ import DeviceAccess
+ import MediaAssetsContext
+ import UndoUI
+ import MetalEngine
++import FgramCore
+ import ShareWithPeersScreen
+ import TelegramVoip
+ import TelegramCallsUI
+@@ -779,7 +780,9 @@ private final class CameraScreenComponent: CombinedComponent {
+             
+             camera.togglePosition()
+             if case .chat = self.mode {
+-                controller.node.chatZoomScale = 1.0
++                if !FgramSettingsStore.shared.current().camera.staticZoom {
++                    controller.node.chatZoomScale = 1.0
++                }
+                 controller.node.resetFocusIndicator()
+             }
+             
+@@ -1507,6 +1510,9 @@ private final class CameraScreenComponent: CombinedComponent {
+             guard let controller = self.getController(), let camera = controller.camera else {
+                 return
+             }
++            if FgramSettingsStore.shared.current().camera.staticZoom {
++                return
++            }
+             if case .chat = self.mode {
+                 controller.node.updateChatHoldZoom(travel: Float(isTablet ? fraction - 1.0 : fraction))
+             } else {
+@@ -2164,7 +2170,7 @@ private final class CameraScreenComponent: CombinedComponent {
+                         }
+                     }
+                     
+-                    if storyControls.dualCamera && !isTablet {
++                    if FgramSettingsStore.shared.current().camera.pictureInPicture && storyControls.dualCamera && !isTablet {
+                         var nextButtonX = availableSize.width - topControlRightInset - rightMostButtonWidth / 2.0 - 100.0
+                         if LegacyCameraImpl.shared.isDualCameraSupported(forRoundVideo: false) && !component.cameraState.isCollageEnabled && component.cameraState.isStreaming == .none {
+                             let dualButton = dualButton.update(
+@@ -3068,7 +3074,7 @@ public class CameraScreenImpl: ViewController, CameraScreen {
+             self.mainPreviewBlurView = BlurView()
+             self.mainPreviewBlurView.isUserInteractionEnabled = false
+             
+-            var isDualCameraEnabled = cameraImpl.isDualCameraSupported(forRoundVideo: false)
++            var isDualCameraEnabled = FgramSettingsStore.shared.current().camera.pictureInPicture && cameraImpl.isDualCameraSupported(forRoundVideo: false)
+             if isDualCameraEnabled {
+                 if let isDualCameraEnabledValue = UserDefaults.standard.object(forKey: "TelegramStoryCameraIsDualEnabled") as? NSNumber {
+                     isDualCameraEnabled = isDualCameraEnabledValue.boolValue
+@@ -3616,6 +3622,9 @@ public class CameraScreenImpl: ViewController, CameraScreen {
+             let levels = self.chatZoomLevels
+             let scale = chatCameraClampedZoomScale(levels: levels, scale: scale)
+             self.chatZoomScale = scale
++            if FgramSettingsStore.shared.current().camera.staticZoom {
++                UserDefaults.standard.set(scale, forKey: "FgramCameraStaticZoomScale")
++            }
+             camera.setZoomScale(CGFloat(scale))
+             let selectedLevel = chatCameraSelectedZoomLevel(levels: levels, scale: scale)
+             let labelKey = "\(selectedLevel) \(chatCameraZoomLabel(level: selectedLevel, selected: true, scale: scale))"
+@@ -3630,6 +3639,9 @@ public class CameraScreenImpl: ViewController, CameraScreen {
+         }
+         
+         fileprivate func updateChatHoldZoom(travel: Float) {
++            if FgramSettingsStore.shared.current().camera.staticZoom {
++                return
++            }
+             let scale = chatCameraHoldZoomScale(startScale: self.chatHoldZoomStartScale, travel: travel, levels: self.chatZoomLevels)
+             if scale != self.chatZoomScale {
+                 self.updateChatZoomScale(scale, animated: false)
+@@ -3777,7 +3789,7 @@ public class CameraScreenImpl: ViewController, CameraScreen {
+                         isDualEnabled: false,
+                         audio: chatParams.hasAudio,
+                         photo: true,
+-                        metadata: true,
++                        metadata: !FgramSettingsStore.shared.current().camera.stripMetadata,
+                         captureMode: CameraCaptureMode(self.cameraState.mode) ?? .photo
+                     ),
+                     previewView: self.mainPreviewView,
+@@ -3792,7 +3804,7 @@ public class CameraScreenImpl: ViewController, CameraScreen {
+                         isDualEnabled: self.cameraState.isDualCameraEnabled,
+                         audio: true,
+                         photo: true,
+-                        metadata: true
++                        metadata: !FgramSettingsStore.shared.current().camera.stripMetadata
+                     ),
+                     previewView: self.mainPreviewView,
+                     secondaryPreviewView: self.additionalPreviewView
+@@ -3959,6 +3971,13 @@ public class CameraScreenImpl: ViewController, CameraScreen {
+             self.captureStartTimestamp = CACurrentMediaTime()
+             
+             self.camera = camera
++            if FgramSettingsStore.shared.current().camera.staticZoom {
++                let savedZoom = UserDefaults.standard.float(forKey: "FgramCameraStaticZoomScale")
++                if savedZoom > 0.0 {
++                    self.chatZoomScale = savedZoom
++                    camera.setZoomScale(CGFloat(savedZoom))
++                }
++            }
+             
+             if isNew && self.hasAppeared {
+                 self.maybePresentTooltips()
+diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageInteractiveFileNode/BUILD b/submodules/TelegramUI/Components/Chat/ChatMessageInteractiveFileNode/BUILD
+index 58f08da..c530236 100644
+--- a/submodules/TelegramUI/Components/Chat/ChatMessageInteractiveFileNode/BUILD
++++ b/submodules/TelegramUI/Components/Chat/ChatMessageInteractiveFileNode/BUILD
+@@ -26,6 +26,7 @@ swift_library(
+         "//submodules/AudioBlob",
+         "//submodules/ContextUI",
+         "//submodules/ChatPresentationInterfaceState",
++        "//submodules/Fgram:FgramCore",
+         "//submodules/ComponentFlow",
+         "//submodules/TelegramUI/Components/AudioTranscriptionButtonComponent",
+         "//submodules/TelegramUI/Components/AudioWaveformComponent",
+diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageInteractiveFileNode/Sources/ChatMessageInteractiveFileNode.swift b/submodules/TelegramUI/Components/Chat/ChatMessageInteractiveFileNode/Sources/ChatMessageInteractiveFileNode.swift
+index 8790724..858176c 100644
+--- a/submodules/TelegramUI/Components/Chat/ChatMessageInteractiveFileNode/Sources/ChatMessageInteractiveFileNode.swift
++++ b/submodules/TelegramUI/Components/Chat/ChatMessageInteractiveFileNode/Sources/ChatMessageInteractiveFileNode.swift
+@@ -22,6 +22,7 @@ import AudioWaveformComponent
+ import ShimmerEffect
+ import ConvertOpusToAAC
+ import LocalAudioTranscription
++import FgramCore
+ import ChatMessageLocalTranscription
+ import ChatInputDictationEngine
+ import TextSelectionNode
+@@ -464,10 +465,11 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
+             return
+         }
+         
++        let useAppleSpeech = FgramSettingsStore.shared.current().voice.transcribeViaAppleSpeech
+         let transcriptionText = self.forcedAudioTranscriptionText ?? transcribedText(message: EngineMessage(message))
+         // On the device (the speech settings, on by default without Premium) no trial is needed; the server's
+         // transcription passes the trial check first (here, or before the device hands a message to the server).
+-        if transcriptionText == nil && !LocalMessageTranscription.isEnabled(context: context, peerId: message.id.peerId) && !self.serverTranscriptionAllowed() {
++        if transcriptionText == nil && !useAppleSpeech && !LocalMessageTranscription.isEnabled(context: context, peerId: message.id.peerId) && !self.serverTranscriptionAllowed() {
+             return
+         }
+         
+@@ -500,7 +502,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
+                 self.audioTranscriptionState = .inProgress
+                 self.requestUpdateLayout(true)
+                 
+-                if LocalMessageTranscription.isEnabled(context: context, peerId: message.id.peerId) {
++                if !useAppleSpeech && LocalMessageTranscription.isEnabled(context: context, peerId: message.id.peerId) {
+                     // On the device with tinyasr, never the server (the user, 2026-11-24; a secret chat always): a message the device doesn't
+                     // write keeps why, which the bubble says. The job outlives this node.
+                     self.transcribeDisposable = (LocalMessageTranscription.shared.transcribe(context: context, message: EngineMessage(message))
+@@ -518,7 +520,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
+                             strongSelf.requestUpdateLayout(true)
+                         }
+                     })
+-                } else if context.sharedContext.immediateExperimentalUISettings.localTranscription {
++                } else if useAppleSpeech || context.sharedContext.immediateExperimentalUISettings.localTranscription {
+                     let appLocale = context.sharedContext.currentPresentationData.with { $0 }.strings.baseLanguageCode
+                     
+                     let signal: Signal<LocallyTranscribedAudio?, NoError> = context.engine.data.get(TelegramEngine.EngineData.Item.Messages.Message(id: message.id))
+@@ -873,6 +875,8 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
+                 var displayTranscribe = false
+                 if Namespaces.Message.allNonRegular.contains(arguments.message.id.namespace) {
+                     displayTranscribe = false
++                } else if !isViewOnceMessage && !arguments.presentationData.isPreview && FgramSettingsStore.shared.current().voice.transcribeViaAppleSpeech {
++                    displayTranscribe = true
+                 } else if !isViewOnceMessage && !arguments.presentationData.isPreview {
+                     let premiumConfiguration = PremiumConfiguration.with(appConfiguration: arguments.context.currentAppConfiguration.with { $0 })
+                     if arguments.message.id.peerId.namespace == Namespaces.Peer.SecretChat {
+@@ -911,7 +915,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
+                 }
+                 
+                 let currentTime = Int32(Date().timeIntervalSince1970)
+-                if LocalMessageTranscription.isLockedByTrialCooldown(context: arguments.context, message: EngineMessage(arguments.message), hasText: transcribedText != nil, cooldownUntil: arguments.associatedData.audioTranscriptionTrial.cooldownUntilTime, now: currentTime) {
++                if !FgramSettingsStore.shared.current().voice.transcribeViaAppleSpeech && LocalMessageTranscription.isLockedByTrialCooldown(context: arguments.context, message: EngineMessage(arguments.message), hasText: transcribedText != nil, cooldownUntil: arguments.associatedData.audioTranscriptionTrial.cooldownUntilTime, now: currentTime) {
+                     updatedAudioTranscriptionState = .locked
+                 }
+                 
+diff --git a/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/BUILD b/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/BUILD
+index 9248198..c99d204 100644
+--- a/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/BUILD
++++ b/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/BUILD
+@@ -39,6 +39,7 @@ swift_library(
+         "//submodules/TextInputMenu",
+         "//submodules/Pasteboard",
+         "//submodules/ChatPresentationInterfaceState",
++        "//submodules/Fgram:FgramCore",
+         "//submodules/ChatInterfaceState:ChatInterfaceState",
+         "//submodules/ManagedAnimationNode",
+         "//submodules/TelegramUI/Components/EditableChatTextNode",
+diff --git a/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift b/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift
+index 22e73b7..b7dc2a9 100644
+--- a/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift
++++ b/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift
+@@ -23,6 +23,7 @@ import InvisibleInkDustNode
+ import TextInputMenu
+ import Pasteboard
+ import ChatPresentationInterfaceState
++import FgramCore
+ import ChatInterfaceState
+ import ManagedAnimationNode
+ import EditableChatTextNode
+@@ -3249,6 +3250,12 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+             switch mediaRecordingState {
+             case let .audio(recorder, isLocked):
+                 let hadAudioRecorder = self.mediaActionButtons.micButton.audioRecorder != nil
++                if !hadAudioRecorder, FgramSettingsStore.shared.current().voice.recordOneTimeByDefault,
++                   let user = interfaceState.renderedPeer?.peer as? TelegramUser,
++                   user.id != interfaceState.accountPeerId && user.botInfo == nil && interfaceState.sendPaidMessageStars == nil {
++                    self.viewOnce = true
++                    self.viewOnceButton.update(isSelected: true, animated: false)
++                }
+                 if !hadAudioRecorder, isLocked {
+                     DispatchQueue.main.async { [weak self] in
+                         self?.mediaActionButtons.micButton.lock()
+diff --git a/submodules/TelegramUI/Components/VideoMessageCameraScreen/BUILD b/submodules/TelegramUI/Components/VideoMessageCameraScreen/BUILD
+index 6069929..d5f726d 100644
+--- a/submodules/TelegramUI/Components/VideoMessageCameraScreen/BUILD
++++ b/submodules/TelegramUI/Components/VideoMessageCameraScreen/BUILD
+@@ -42,6 +42,7 @@ swift_library(
+         "//submodules/TelegramUI/Components/MediaEditor",
+         "//submodules/LegacyMediaPickerUI",
+         "//submodules/TelegramAudio",
++        "//submodules/Fgram:FgramCore",
+         "//submodules/ChatSendMessageActionUI",
+         "//submodules/TelegramUI/Components/ChatControllerInteraction",
+         "//submodules/TelegramUI/Components/LottieComponent",
+diff --git a/submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/VideoMessageCameraScreen.swift b/submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/VideoMessageCameraScreen.swift
+index e18edc0..c0ba6bd 100644
+--- a/submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/VideoMessageCameraScreen.swift
++++ b/submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/VideoMessageCameraScreen.swift
+@@ -28,6 +28,7 @@ import LocalMediaResources
+ import ImageCompression
+ import LegacyMediaPickerUI
+ import TelegramAudio
++import FgramCore
+ import ChatSendMessageActionUI
+ import ChatControllerInteraction
+ import LottieComponent
+@@ -1114,8 +1115,9 @@ public class VideoMessageCameraScreen: ViewController {
+             self.previewContainerContentView.clipsToBounds = true
+             self.previewContainerView.addSubview(self.previewContainerContentView)
+                         
+-            let isDualCameraEnabled = cameraImpl.isDualCameraSupported(forRoundVideo: true)
+-            let isFrontPosition = "".isEmpty
++            let fgramCamera = FgramSettingsStore.shared.current().camera
++            let isDualCameraEnabled = fgramCamera.pictureInPicture && cameraImpl.isDualCameraSupported(forRoundVideo: true)
++            let isFrontPosition = !fgramCamera.rearCameraVideoNote
+             
+             self.mainPreviewView = cameraImpl.makeCameraSimplePreviewView(frame: .zero, main: true, roundVideo: true)
+             self.additionalPreviewView = cameraImpl.makeCameraSimplePreviewView(frame: .zero, main: false, roundVideo: true)
+@@ -1143,7 +1145,7 @@ public class VideoMessageCameraScreen: ViewController {
+                 recording: .none,
+                 duration: 0.0,
+                 isDualCameraEnabled: isDualCameraEnabled,
+-                isViewOnceEnabled: false
++                isViewOnceEnabled: controller.viewOnceAvailable && FgramSettingsStore.shared.current().voice.recordOneTimeByDefault
+             )
+             
+             self.previewState = nil
+diff --git a/submodules/TelegramUI/Sources/SharedMediaPlayer.swift b/submodules/TelegramUI/Sources/SharedMediaPlayer.swift
+index fcfa7ce..16ff772 100644
+--- a/submodules/TelegramUI/Sources/SharedMediaPlayer.swift
++++ b/submodules/TelegramUI/Sources/SharedMediaPlayer.swift
+@@ -10,6 +10,7 @@ import AccountContext
+ import TelegramUniversalVideoContent
+ import DeviceProximity
+ import PeerMessagesMediaPlaylist
++import FgramCore
+ 
+ private enum SharedMediaPlaybackItem: Equatable {
+     case audio(MediaPlayer)
+@@ -269,8 +270,14 @@ final class SharedMediaPlayer {
+                                             strongSelf.playbackItem?.seek(0.0)
+                                             strongSelf.playbackItem?.play()
+                                         default:
+-                                            strongSelf.scheduledPlaybackAction = .play
+-                                            strongSelf.control(.next)
++                                            if FgramSettingsStore.shared.current().voice.disableAutoPlayNextVoice,
++                                               strongSelf.type == .voice {
++                                                strongSelf.playbackItem?.pause()
++                                                strongSelf.playedToEnd?()
++                                            } else {
++                                                strongSelf.scheduledPlaybackAction = .play
++                                                strongSelf.control(.next)
++                                            }
+                                     }
+                                 }
+                             }

@@ -1,0 +1,18 @@
+# Secrets & local runtime state
+Patcher/config.json
+Patcher/cache/
+Patcher/output/
+Server/.env
+Server/storage/
+
+# Build & IDE artifacts
+build/
+bazel-*
+build-input/
+.DS_Store
+__pycache__/
+*.pyc
+*.ipa
+*.mobileprovision
+*.p12
+*.cer

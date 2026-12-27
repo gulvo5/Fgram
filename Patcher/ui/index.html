@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Fgram Patcher</title>
+  <style>
+    :root {
+      --bg: #f6f6f7;
+      --surface: #ffffff;
+      --surface-alt: #ececf0;
+      --border: rgba(10, 10, 12, 0.08);
+      --text: #0a0a0c;
+      --muted: #6c6c72;
+      --accent: #0a0a0c;
+      --accent-fg: #ffffff;
+      --radius: 22px;
+      --radius-sm: 14px;
+    }
+    [data-theme="dark"] {
+      --bg: #000000;
+      --surface: #111113;
+      --surface-alt: #1b1b1f;
+      --border: rgba(255, 255, 255, 0.1);
+      --text: #f5f5f7;
+      --muted: #8e8e93;
+      --accent: #ffffff;
+      --accent-fg: #000000;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", sans-serif;
+      padding: 18px 16px 36px;
+    }
+    .wrap { max-width: 560px; margin: 0 auto; display: grid; gap: 12px; }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .mark {
+      width: 38px;
+      height: 38px;
+      border-radius: 12px;
+      background: var(--accent);
+      color: var(--accent-fg);
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      font-size: 18px;
+      letter-spacing: -0.04em;
+    }
+    .title { font-size: 18px; font-weight: 700; letter-spacing: -0.03em; }
+    .sub { font-size: 12.5px; color: var(--muted); }
+    .header-actions { display: flex; gap: 8px; }
+    .pill-btn {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      border-radius: 999px;
+      height: 34px;
+      padding: 0 13px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 15px;
+    }
+    .search-box {
+      width: 100%;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: var(--radius-sm);
+      padding: 10px 14px;
+      font-size: 13.5px;
+      outline: none;
+    }
+    .section-label {
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      margin: 4px 2px 0;
+    }
+    .bento {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    .tile {
+      position: relative;
+      background: var(--surface);
+      border: 1.5px solid var(--border);
+      border-radius: var(--radius);
+      padding: 15px;
+      text-align: left;
+      color: var(--text);
+      cursor: pointer;
+      transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+    }
+    .tile:active { transform: scale(0.985); }
+    .tile.active {
+      border-color: var(--accent);
+      background: var(--surface-alt);
+    }
+    .tile-title { font-size: 15.5px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 5px; }
+    .tile-desc { font-size: 12.5px; color: var(--muted); line-height: 1.38; }
+    .tile-foot { margin-top: 10px; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .field-grid { display: grid; gap: 10px; }
+    .field label { display: block; font-size: 12.5px; color: var(--muted); margin-bottom: 5px; }
+    .field input, .field select {
+      width: 100%;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 12px;
+      padding: 9px 12px;
+      font-size: 13.5px;
+      outline: none;
+    }
+    .row { display: flex; gap: 8px; align-items: center; }
+    .btn {
+      border: none;
+      background: var(--accent);
+      color: var(--accent-fg);
+      border-radius: var(--radius-sm);
+      padding: 11px 16px;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn.secondary {
+      background: var(--surface-alt);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .progress-track {
+      height: 6px;
+      background: var(--surface-alt);
+      border-radius: 999px;
+      overflow: hidden;
+      margin-top: 10px;
+    }
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--accent);
+      transition: width 0.2s ease;
+    }
+    .kv {
+      display: flex;
+      justify-content: space-between;
+      font-size: 13px;
+      padding: 7px 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .kv:last-child { border-bottom: none; padding-bottom: 0; }
+    .muted { color: var(--muted); }
+    .mono { font-variant-numeric: tabular-nums; font-weight: 600; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body data-theme="dark">
+  <main class="wrap">
+    <header class="header">
+      <div class="brand">
+        <div class="mark">F</div>
+        <div>
+          <div class="title">Fgram Patcher</div>
+          <div class="sub" id="serverLine">Подключение к серверу обновлений…</div>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button class="pill-btn" id="checkBtn" type="button">Обновить</button>
+        <button class="pill-btn" id="themeBtn" type="button">Тема</button>
+      </div>
+    </header>
+
+    <section class="card" data-search="поиск фильтр">
+      <input class="search-box" id="searchInput" type="text" placeholder="Поиск по профилям и параметрам патчера…" />
+    </section>
+
+    <div class="section-label">Профиль установки IPA</div>
+    <section class="bento">
+      <button class="tile" id="tileFull" type="button" data-search="виджеты share extension esign feather ksign scarlet платные сертификаты full">
+        <div class="tile-title">С виджетами и Share</div>
+        <div class="tile-desc">Полный IPA с WidgetExtension и ShareExtension. Для ESign, Feather, KSign, Scarlet.</div>
+        <div class="tile-foot" id="fullSize">ESign · Feather · KSign · Scarlet</div>
+      </button>
+      <button class="tile active" id="tileLite" type="button" data-search="без виджетов share altstore sidestore sideloadly бесплатный apple id lite">
+        <div class="tile-title">Без виджетов (Lite)</div>
+        <div class="tile-desc">Вырезаны PlugIns и Watch для лимита 3 App ID. Для AltStore, SideStore, Sideloadly.</div>
+        <div class="tile-foot" id="liteSize">AltStore · SideStore · Sideloadly</div>
+      </button>
+    </section>
+
+    <section class="card field-grid" data-search="источник сервер локальный файл имя bundle id">
+      <div class="field">
+        <label>Источник IPA</label>
+        <select id="sourceMode">
+          <option value="server">Авто-обновление с сервера Pi</option>
+          <option value="local">Локальный .ipa файл</option>
+        </select>
+      </div>
+      <div class="field hidden" id="localPathWrap">
+        <label>Путь к локальному .ipa</label>
+        <input id="localPath" type="text" placeholder="C:\path\to\Fgram.ipa" />
+      </div>
+      <div class="bento">
+        <div class="field">
+          <label>Название приложения</label>
+          <input id="displayName" type="text" value="Fgram" placeholder="Fgram" />
+        </div>
+        <div class="field">
+          <label>Bundle ID (опционально)</label>
+          <input id="bundleId" type="text" placeholder="Оставьте пустым для оригинала" />
+        </div>
+      </div>
+    </section>
+
+    <section class="card" data-search="релиз версия скачать пропатчить папка">
+      <div class="kv"><span class="muted">Актуальная версия</span><span class="mono" id="relVersion">—</span></div>
+      <div class="kv"><span class="muted">Статус</span><span class="mono" id="taskMessage">Готов к работе</span></div>
+      <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
+      <div class="row" style="margin-top:12px;">
+        <button class="btn" id="patchBtn" type="button" style="flex:1;">Скачать и пропатчить IPA</button>
+        <button class="btn secondary" id="openOutBtn" type="button">Папка</button>
+      </div>
+    </section>
+
+    <section class="card field-grid" data-search="настройки сервер api ключ">
+      <div class="section-label" style="margin:0;">Сервер обновлений</div>
+      <div class="field">
+        <label>URL сервера</label>
+        <input id="serverUrl" type="text" />
+      </div>
+      <div class="field">
+        <label>API ключ клиента</label>
+        <div class="row">
+          <input id="apiKey" type="password" />
+          <button class="btn secondary" id="saveCfgBtn" type="button">Сохранить</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const qs = (id) => document.getElementById(id);
+    let selectedProfile = "lite";
+    let pollTimer = null;
+
+    const savedTheme = localStorage.getItem("fgram_patcher_theme") || "dark";
+    document.body.setAttribute("data-theme", savedTheme);
+    qs("themeBtn").onclick = () => {
+      const next = document.body.getAttribute("data-theme") === "dark" ? "light" : "dark";
+      document.body.setAttribute("data-theme", next);
+      localStorage.setItem("fgram_patcher_theme", next);
+    };
+
+    function selectProfile(p) {
+      selectedProfile = p;
+      qs("tileFull").classList.toggle("active", p === "full");
+      qs("tileLite").classList.toggle("active", p === "lite");
+    }
+    qs("tileFull").onclick = () => selectProfile("full");
+    qs("tileLite").onclick = () => selectProfile("lite");
+
+    qs("sourceMode").onchange = () => {
+      qs("localPathWrap").classList.toggle("hidden", qs("sourceMode").value !== "local");
+    };
+
+    qs("searchInput").oninput = (e) => {
+      const q = e.target.value.trim().toLowerCase();
+      document.querySelectorAll("[data-search]").forEach((el) => {
+        if (!q || el.dataset.search.includes("поиск")) return;
+        const text = (el.dataset.search + " " + el.textContent).toLowerCase();
+        el.classList.toggle("hidden", !text.includes(q));
+      });
+    };
+
+    function fmtMB(bytes) {
+      return bytes ? (bytes / (1024 * 1024)).toFixed(1) + " МБ" : "—";
+    }
+
+    async function refreshState(syncInputs = false) {
+      const res = await fetch("/local-api/state");
+      const data = await res.json();
+      const { config, state } = data;
+
+      if (syncInputs) {
+        qs("serverUrl").value = config.serverUrl || "";
+        qs("apiKey").value = config.apiKey || "";
+        qs("displayName").value = config.defaultBundleName || "Fgram";
+        qs("bundleId").value = config.defaultBundleId || "";
+        selectProfile(config.defaultProfile || "lite");
+      }
+
+      const rel = state.latestRelease;
+      if (state.serverOnline) {
+        qs("serverLine").textContent = rel
+          ? `Сервер онлайн · v${rel.version} (build ${rel.build})`
+          : "Сервер онлайн · ожидание первого релиза";
+      } else {
+        qs("serverLine").textContent = state.lastError || "Сервер недоступен";
+      }
+
+      qs("relVersion").textContent = rel ? `v${rel.version} (build ${rel.build})` : (state.lastError || "—");
+      if (rel && rel.variants) {
+        qs("fullSize").textContent = rel.variants.full ? `Full · ${fmtMB(rel.variants.full.sizeBytes)}` : "Нет";
+        qs("liteSize").textContent = rel.variants.lite ? `Lite · ${fmtMB(rel.variants.lite.sizeBytes)}` : "Нет";
+      }
+      qs("taskMessage").textContent = state.taskMessage || "Готов к работе";
+      qs("progressFill").style.width = `${state.taskProgress || 0}%`;
+
+      const busy = ["working", "downloading", "patching"].includes(state.taskStatus);
+      qs("patchBtn").disabled = busy;
+      if (!busy && pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+    }
+
+    qs("checkBtn").onclick = async () => {
+      qs("serverLine").textContent = "Проверка обновлений…";
+      await fetch("/local-api/check-updates", { method: "POST", body: "{}" });
+      await refreshState(false);
+    };
+
+    qs("saveCfgBtn").onclick = async () => {
+      await fetch("/local-api/save-config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          serverUrl: qs("serverUrl").value.trim(),
+          apiKey: qs("apiKey").value.trim(),
+        }),
+      });
+      await refreshState(false);
+    };
+
+    qs("patchBtn").onclick = async () => {
+      await fetch("/local-api/download-and-patch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          profile: selectedProfile,
+          sourceMode: qs("sourceMode").value,
+          localPath: qs("localPath").value.trim(),
+          displayName: qs("displayName").value.trim(),
+          bundleId: qs("bundleId").value.trim(),
+        }),
+      });
+      if (pollTimer) clearInterval(pollTimer);
+      pollTimer = setInterval(() => refreshState(false), 350);
+      await refreshState(false);
+    };
+
+    qs("openOutBtn").onclick = () => fetch("/local-api/open-output", { method: "POST", body: "{}" });
+
+    refreshState(true);
+  </script>
+</body>
+</html>

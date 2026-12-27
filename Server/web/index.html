@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Fgram — IPA Patcher & Updates</title>
+  <style>
+    :root {
+      --bg: #f6f6f7;
+      --surface: #ffffff;
+      --surface-muted: #ededf0;
+      --border: rgba(10, 10, 12, 0.08);
+      --text: #0a0a0c;
+      --text-muted: #6c6c72;
+      --accent: #0a0a0c;
+      --accent-fg: #ffffff;
+      --radius: 22px;
+      --radius-sm: 14px;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #000000;
+        --surface: #111113;
+        --surface-muted: #1b1b1f;
+        --border: rgba(255, 255, 255, 0.1);
+        --text: #f5f5f7;
+        --text-muted: #8e8e93;
+        --accent: #ffffff;
+        --accent-fg: #000000;
+      }
+    }
+    [data-theme="dark"] {
+      --bg: #000000;
+      --surface: #111113;
+      --surface-muted: #1b1b1f;
+      --border: rgba(255, 255, 255, 0.1);
+      --text: #f5f5f7;
+      --text-muted: #8e8e93;
+      --accent: #ffffff;
+      --accent-fg: #000000;
+    }
+    [data-theme="light"] {
+      --bg: #f6f6f7;
+      --surface: #ffffff;
+      --surface-muted: #ededf0;
+      --border: rgba(10, 10, 12, 0.08);
+      --text: #0a0a0c;
+      --text-muted: #6c6c72;
+      --accent: #0a0a0c;
+      --accent-fg: #ffffff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", system-ui, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      padding: 20px 16px 48px;
+    }
+    .wrap { max-width: 540px; margin: 0 auto; display: grid; gap: 12px; }
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 4px 2px;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .logo {
+      width: 38px;
+      height: 38px;
+      border-radius: 12px;
+      background: var(--accent);
+      color: var(--accent-fg);
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      font-size: 18px;
+      letter-spacing: -0.04em;
+    }
+    .brand-title { font-weight: 700; font-size: 19px; letter-spacing: -0.03em; }
+    .brand-sub { font-size: 13px; color: var(--text-muted); }
+    .icon-btn {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      border-radius: 999px;
+      height: 36px;
+      padding: 0 14px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+    }
+    .search-row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    input[type="password"], input[type="text"] {
+      width: 100%;
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: var(--radius-sm);
+      padding: 11px 14px;
+      font-size: 14px;
+      outline: none;
+    }
+    .btn {
+      border: none;
+      background: var(--accent);
+      color: var(--accent-fg);
+      border-radius: var(--radius-sm);
+      padding: 11px 16px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+    }
+    .btn.secondary {
+      background: var(--surface-muted);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .bento {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    .tile {
+      position: relative;
+      background: var(--surface);
+      border: 1.5px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      cursor: pointer;
+      text-align: left;
+      color: var(--text);
+      transition: transform 0.16s ease, border-color 0.16s ease;
+    }
+    .tile:active { transform: scale(0.985); }
+    .tile.active {
+      border-color: var(--accent);
+      background: var(--surface-muted);
+    }
+    .tile-title { font-size: 16px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 4px; }
+    .tile-desc { font-size: 13px; color: var(--text-muted); line-height: 1.35; }
+    .tile-meta { margin-top: 12px; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .section-title {
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      margin: 6px 2px 0;
+    }
+    .kv {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 10px 0;
+      border-bottom: 1px solid var(--border);
+      font-size: 14px;
+    }
+    .kv:last-child { border-bottom: none; padding-bottom: 0; }
+    .kv-label { color: var(--text-muted); }
+    .mono { font-variant-numeric: tabular-nums; font-weight: 600; }
+    .status { font-size: 13px; color: var(--text-muted); margin-top: 8px; }
+    @media (max-width: 480px) {
+      .bento { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo">F</div>
+        <div>
+          <div class="brand-title">Fgram Patcher</div>
+          <div class="brand-sub">iOS 13.5 Monochrome Mod</div>
+        </div>
+      </div>
+      <button class="icon-btn" id="themeBtn" type="button">Тема</button>
+    </header>
+
+    <section class="card">
+      <div class="search-row">
+        <input id="apiKeyInput" type="password" placeholder="API ключ сервера обновлений" autocomplete="off" />
+        <button class="btn" id="connectBtn" type="button">Обновить</button>
+      </div>
+      <div class="status" id="statusText">Введите API ключ для проверки актуального релиза.</div>
+    </section>
+
+    <div class="section-title">Профиль сборки</div>
+    <section class="bento">
+      <button class="tile active" id="tileFull" type="button">
+        <div class="tile-title">Full (с виджетами)</div>
+        <div class="tile-desc">Виджеты + Share Extension. Для ESign, Feather, KSign, Scarlet.</div>
+        <div class="tile-meta" id="fullMeta">—</div>
+      </button>
+      <button class="tile" id="tileLite" type="button">
+        <div class="tile-title">Lite (без виджетов)</div>
+        <div class="tile-desc">Без PlugIns и Watch. Для AltStore, SideStore, Sideloadly.</div>
+        <div class="tile-meta" id="liteMeta">—</div>
+      </button>
+    </section>
+
+    <section class="card">
+      <div class="kv"><span class="kv-label">Версия Fgram</span><span class="mono" id="relVersion">—</span></div>
+      <div class="kv"><span class="kv-label">База Telegram</span><span class="mono" id="relBase">13.5</span></div>
+      <div class="kv"><span class="kv-label">Обновлено</span><span class="mono" id="relDate">—</span></div>
+      <div class="kv"><span class="kv-label">SHA-256</span><span class="mono" id="relSha">—</span></div>
+      <div style="margin-top:14px; display:flex; gap:8px;">
+        <a class="btn" id="downloadBtn" href="#" style="flex:1; pointer-events:none; opacity:0.45;">Скачать IPA</a>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const keyInput = document.getElementById("apiKeyInput");
+    const connectBtn = document.getElementById("connectBtn");
+    const statusText = document.getElementById("statusText");
+    const tileFull = document.getElementById("tileFull");
+    const tileLite = document.getElementById("tileLite");
+    const fullMeta = document.getElementById("fullMeta");
+    const liteMeta = document.getElementById("liteMeta");
+    const relVersion = document.getElementById("relVersion");
+    const relBase = document.getElementById("relBase");
+    const relDate = document.getElementById("relDate");
+    const relSha = document.getElementById("relSha");
+    const downloadBtn = document.getElementById("downloadBtn");
+    const themeBtn = document.getElementById("themeBtn");
+
+    let selectedVariant = "full";
+    let currentRelease = null;
+
+    const savedTheme = localStorage.getItem("fgram_theme");
+    if (savedTheme) document.documentElement.setAttribute("data-theme", savedTheme);
+    themeBtn.onclick = () => {
+      const curr = document.documentElement.getAttribute("data-theme") || "dark";
+      const next = curr === "dark" ? "light" : "dark";
+      document.documentElement.setAttribute("data-theme", next);
+      localStorage.setItem("fgram_theme", next);
+    };
+
+    const hashParams = new URLSearchParams(location.hash.replace(/^#/, ""));
+    const savedKey = hashParams.get("key") || localStorage.getItem("fgram_api_key") || "";
+    if (savedKey) keyInput.value = savedKey;
+
+    function fmtSize(bytes) {
+      if (!bytes) return "—";
+      return (bytes / (1024 * 1024)).toFixed(1) + " МБ";
+    }
+
+    function renderSelection() {
+      tileFull.classList.toggle("active", selectedVariant === "full");
+      tileLite.classList.toggle("active", selectedVariant === "lite");
+      if (!currentRelease || !currentRelease.variants || !currentRelease.variants[selectedVariant]) {
+        downloadBtn.style.pointerEvents = "none";
+        downloadBtn.style.opacity = "0.45";
+        relSha.textContent = "—";
+        return;
+      }
+      const v = currentRelease.variants[selectedVariant];
+      relSha.textContent = v.sha256 ? v.sha256.slice(0, 16) + "…" : "—";
+      const key = encodeURIComponent(keyInput.value.trim());
+      downloadBtn.href = `/api/v1/download/${selectedVariant}?key=${key}`;
+      downloadBtn.textContent = `Скачать ${selectedVariant === "full" ? "Full" : "Lite"} IPA (${fmtSize(v.sizeBytes)})`;
+      downloadBtn.style.pointerEvents = "auto";
+      downloadBtn.style.opacity = "1";
+    }
+
+    tileFull.onclick = () => { selectedVariant = "full"; renderSelection(); };
+    tileLite.onclick = () => { selectedVariant = "lite"; renderSelection(); };
+
+    async function fetchLatest() {
+      const key = keyInput.value.trim();
+      if (!key) {
+        statusText.textContent = "Укажите API ключ.";
+        return;
+      }
+      localStorage.setItem("fgram_api_key", key);
+      statusText.textContent = "Проверка обновлений…";
+      try {
+        const res = await fetch("/api/v1/releases/latest", { headers: { "X-API-Key": key } });
+        const data = await res.json();
+        if (!res.ok) {
+          currentRelease = null;
+          statusText.textContent = data.message || "Релиз пока не загружен или ключ неверный.";
+          renderSelection();
+          return;
+        }
+        currentRelease = data;
+        relVersion.textContent = `${data.version} (build ${data.build})`;
+        relBase.textContent = data.telegramBase || "13.5";
+        relDate.textContent = (data.updatedAt || "").replace("T", " ").replace("Z", " UTC");
+        fullMeta.textContent = data.variants?.full ? fmtSize(data.variants.full.sizeBytes) : "Нет";
+        liteMeta.textContent = data.variants?.lite ? fmtSize(data.variants.lite.sizeBytes) : "Нет";
+        statusText.textContent = `Сервер подключён · свободно ${data.serverDiskFreeMB ?? "—"} МБ`;
+        renderSelection();
+      } catch (e) {
+        statusText.textContent = "Нет связи с сервером обновлений.";
+      }
+    }
+
+    connectBtn.onclick = fetchLatest;
+    if (savedKey) fetchLatest();
+  </script>
+</body>
+</html>

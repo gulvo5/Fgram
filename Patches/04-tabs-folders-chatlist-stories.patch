@@ -1,0 +1,1002 @@
+diff --git a/submodules/ChatListUI/BUILD b/submodules/ChatListUI/BUILD
+index 1bf9c6b..626ab1d 100644
+--- a/submodules/ChatListUI/BUILD
++++ b/submodules/ChatListUI/BUILD
+@@ -98,6 +98,7 @@ swift_library(
+         "//submodules/ItemListUI",
+         "//submodules/QrCodeUI",
+         "//submodules/TelegramUI/Components/ActionPanelComponent",
++        "//submodules/Fgram:FgramCore",
+         "//submodules/TelegramUI/Components/Stories/StoryContainerScreen",
+         "//submodules/TelegramUI/Components/Stories/StoryPeerListComponent",
+         "//submodules/TelegramUI/Components/Stories/AvatarStoryIndicatorComponent",
+diff --git a/submodules/ChatListUI/Sources/ChatListController.swift b/submodules/ChatListUI/Sources/ChatListController.swift
+index 044aa75..f03d61a 100644
+--- a/submodules/ChatListUI/Sources/ChatListController.swift
++++ b/submodules/ChatListUI/Sources/ChatListController.swift
+@@ -46,6 +46,7 @@ import NavigationBarComponent
+ import ChatListTitleView
+ import InviteLinksUI
+ import ChatFolderLinkPreviewScreen
++import FgramCore
+ import StoryContainerScreen
+ import PeerInfoStoryGridScreen
+ import ArchiveInfoScreen
+@@ -289,6 +290,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
+     private var plainTitle: String = ""
+     
+     private var powerSavingMonitoringDisposable: Disposable?
++    private var fgramSettingsObserver: NSObjectProtocol?
+     
+     private var rawStoryArchiveSubscriptions: EngineStorySubscriptions?
+     private var storyArchiveSubscriptionsDisposable: Disposable?
+@@ -660,6 +662,14 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
+             self.globalControlPanelsContextState = state
+             self.requestLayout(transition: .animated(duration: 0.4, curve: .spring))
+         })
++
++        self.fgramSettingsObserver = NotificationCenter.default.addObserver(forName: FgramSettingsStore.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
++            guard let self else {
++                return
++            }
++            self.reloadFilters()
++            self.requestLayout(transition: .animated(duration: 0.2, curve: .easeInOut))
++        }
+     }
+ 
+     required public init(coder aDecoder: NSCoder) {
+@@ -667,6 +677,9 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
+     }
+     
+     deinit {
++        if let fgramSettingsObserver = self.fgramSettingsObserver {
++            NotificationCenter.default.removeObserver(fgramSettingsObserver)
++        }
+         self.openMessageFromSearchDisposable.dispose()
+         self.sideListTopicIconsDisposable?.dispose()
+         self.badgeDisposable?.dispose()
+@@ -3958,16 +3971,26 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
+             let isPremium = peerView.peers[peerView.peerId]?.isPremium
+             strongSelf.isPremium = isPremium ?? false
+             
++            let fgramFolders = FgramSettingsStore.shared.current().folders
+             let (_, items) = countAndFilterItems
++            let hasCustomFolders = items.contains(where: { entry in
++                if case .filter = entry.0 {
++                    return true
++                }
++                return false
++            })
++            let hideAllChats = fgramFolders.hideAllChatsFolder && hasCustomFolders
+             var filterItems: [ChatListFilterTabEntry] = []
+             
+             for (filter, unreadCount, hasUnmutedUnread) in items {
+                 switch filter {
+                     case .allChats:
+-                        if let isPremium = isPremium, !isPremium && filterItems.count > 0 {
+-                            filterItems.insert(.all(unreadCount: 0), at: 0)
+-                        } else {
+-                            filterItems.append(.all(unreadCount: 0))
++                        if !hideAllChats {
++                            if let isPremium = isPremium, !isPremium && filterItems.count > 0 {
++                                filterItems.insert(.all(unreadCount: 0), at: 0)
++                            } else {
++                                filterItems.append(.all(unreadCount: 0))
++                            }
+                         }
+                     case let .filter(id, title, _, _):
+                         filterItems.append(.filter(id: id, text: title, unread: ChatListFilterTabEntryUnreadCount(value: unreadCount, hasUnmuted: hasUnmutedUnread)))
+@@ -3980,16 +4003,20 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
+                 resolvedItems = []
+             }
+             
+-            let firstItem = countAndFilterItems.1.first?.0 ?? .allChats
+-            let firstItemEntryId: ChatListFilterTabEntryId
+-            switch firstItem {
+-                case .allChats:
+-                    firstItemEntryId = .all
+-                case let .filter(id, _, _, _):
+-                    firstItemEntryId = .filter(id)
++            let firstItemEntryId = resolvedItems.first?.id ?? .all
++            var initialEntryId = firstItemEntryId
++            if fgramFolders.openLastSelectedFolder {
++                let key = "fgram.lastSelectedFolder.\(strongSelf.context.account.peerId.toInt64())"
++                if let saved = UserDefaults.standard.string(forKey: key) {
++                    if saved == "all", resolvedItems.contains(where: { $0.id == .all }) {
++                        initialEntryId = .all
++                    } else if saved.hasPrefix("filter:"), let rawId = Int32(String(saved.dropFirst("filter:".count))), resolvedItems.contains(where: { $0.id == .filter(rawId) }) {
++                        initialEntryId = .filter(rawId)
++                    }
++                }
+             }
+             
+-            var selectedEntryId = !strongSelf.initializedFilters ? firstItemEntryId : strongSelf.chatListDisplayNode.mainContainerNode.currentItemFilter
++            var selectedEntryId = !strongSelf.initializedFilters ? initialEntryId : strongSelf.chatListDisplayNode.mainContainerNode.currentItemFilter
+             var resetCurrentEntry = false
+             if !resolvedItems.contains(where: { $0.id == selectedEntryId }) {
+                 resetCurrentEntry = true
+@@ -4005,10 +4032,10 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
+                         }
+                     }
+                     if !found {
+-                        selectedEntryId = .all
++                        selectedEntryId = resolvedItems.first?.id ?? .all
+                     }
+                 } else {
+-                    selectedEntryId = .all
++                    selectedEntryId = resolvedItems.first?.id ?? .all
+                 }
+             }
+             let filtersLimit = isPremium == false ? limits.maxFoldersCount : nil
+@@ -4018,17 +4045,19 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
+             for item in items {
+                 switch item.0 {
+                     case .allChats:
+-                        hasAllChats = true
+-                        if let isPremium = isPremium, !isPremium && availableFilters.count > 0 {
+-                            availableFilters.insert(.all, at: 0)
+-                        } else {
+-                            availableFilters.append(.all)
++                        if !hideAllChats {
++                            hasAllChats = true
++                            if let isPremium = isPremium, !isPremium && availableFilters.count > 0 {
++                                availableFilters.insert(.all, at: 0)
++                            } else {
++                                availableFilters.append(.all)
++                            }
+                         }
+                     case .filter:
+                         availableFilters.append(.filter(item.0))
+                 }
+             }
+-            if !hasAllChats {
++            if !hasAllChats && !hideAllChats {
+                 availableFilters.insert(.all, at: 0)
+             }
+             strongSelf.chatListDisplayNode.mainContainerNode.updateAvailableFilters(availableFilters, limit: filtersLimit)
+@@ -4082,6 +4111,13 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
+     }
+     
+     func selectTab(id: ChatListFilterTabEntryId, switchToChatsIfNeeded: Bool = true) {
++        let fgramFolderKey = "fgram.lastSelectedFolder.\(self.context.account.peerId.toInt64())"
++        switch id {
++        case .all:
++            UserDefaults.standard.set("all", forKey: fgramFolderKey)
++        case let .filter(filterId):
++            UserDefaults.standard.set("filter:\(filterId)", forKey: fgramFolderKey)
++        }
+         if self.parent == nil, switchToChatsIfNeeded {
+             if let navigationController = self.context.sharedContext.mainWindow?.viewController as? NavigationController {
+                 for controller in navigationController.viewControllers {
+@@ -4654,6 +4690,14 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
+         self.activateSearch(filter: filter, query: query, skipScrolling: false, searchContentNode: searchContentNode)
+     }
+     
++    override public func tabBarActivateSearch() {
++        self.activateSearch(query: nil)
++    }
++
++    override public func tabBarDeactivateSearch() {
++        self.deactivateSearch(animated: true)
++    }
++
+     public func activateSearch(query: String? = nil) {
+         var isForum = false
+         if case .forum = self.location {
+diff --git a/submodules/ChatListUI/Sources/ChatListControllerNode.swift b/submodules/ChatListUI/Sources/ChatListControllerNode.swift
+index 12600a5..e970063 100644
+--- a/submodules/ChatListUI/Sources/ChatListControllerNode.swift
++++ b/submodules/ChatListUI/Sources/ChatListControllerNode.swift
+@@ -11,6 +11,7 @@ import AccountContext
+ import SearchBarNode
+ import SearchUI
+ import ContextUI
++import FgramCore
+ import AnimationCache
+ import MultiAnimationRenderer
+ import TelegramUIPreferences
+@@ -603,6 +604,8 @@ public final class ChatListContainerNode: ASDisplayNode, ASGestureRecognizerDele
+             }
+             if self.availableFilters.count > 1 {
+                 return [.leftCenter, .rightCenter]
++            } else if FgramSettingsStore.shared.current().chatList.disableSwipeLeftForStory {
++                return []
+             } else {
+                 return [.rightEdge]
+             }
+@@ -679,7 +682,8 @@ public final class ChatListContainerNode: ASDisplayNode, ASGestureRecognizerDele
+         let filtersLimit = self.filtersLimit.flatMap({ $0 + 1 }) ?? Int32(self.availableFilters.count)
+         let maxFilterIndex = min(Int(filtersLimit), self.availableFilters.count) - 1
+ 
+-        let canOpenStoryCamera = self.validLayout?.0.metrics.widthClass == .compact
++        let canOpenStoryCamera = !FgramSettingsStore.shared.current().chatList.disableSwipeLeftForStory
++            && self.validLayout?.0.metrics.widthClass == .compact
+             && self.availableFilters.first?.id == self.selectedId
+             && !recognizer.currentAllowedDirections.intersection(.right).isEmpty
+             && self.controller?.isStoryPostingAvailable == true
+@@ -1039,6 +1043,13 @@ public final class ChatListContainerNode: ASDisplayNode, ASGestureRecognizerDele
+     }
+     
+     public func switchToFilter(id: ChatListFilterTabEntryId, animated: Bool = true, completion: (() -> Void)? = nil) {
++        let fgramFolderKey = "fgram.lastSelectedFolder.\(self.context.account.peerId.toInt64())"
++        switch id {
++        case .all:
++            UserDefaults.standard.set("all", forKey: fgramFolderKey)
++        case let .filter(filterId):
++            UserDefaults.standard.set("filter:\(filterId)", forKey: fgramFolderKey)
++        }
+         self.onFilterSwitch?()
+         if id != self.selectedId, let index = self.availableFilters.firstIndex(where: { $0.id == id }) {
+             if let itemNode = self.itemNodes[id] {
+@@ -1313,6 +1324,8 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
+     weak var controller: ChatListControllerImpl?
+     
+     private var toolbar: ComponentView<Empty>?
++    private var bottomFolderTabsView: ComponentView<Empty>?
++    private var pendingBottomTabsComponent: AnyComponent<Empty>?
+     var toolbarData: Toolbar?
+     var toolbarActionSelected: ((ToolbarActionOption) -> Void)?
+     
+@@ -1852,11 +1865,18 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
+                 ))
+             }
+                 
+-            navigationHeaderPanels = AnyComponent(HeaderPanelContainerComponent(
+-                theme: self.presentationData.theme,
+-                tabs: tabs,
+-                panels: panels
+-            ))
++            let moveFoldersToBottom = FgramSettingsStore.shared.current().folders.moveFoldersToBottom && tabs != nil && self.isSearchDisplayControllerActive == nil
++            self.pendingBottomTabsComponent = moveFoldersToBottom ? tabs : nil
++            let topTabs = moveFoldersToBottom ? nil : tabs
++            if topTabs != nil || !panels.isEmpty {
++                navigationHeaderPanels = AnyComponent(HeaderPanelContainerComponent(
++                    theme: self.presentationData.theme,
++                    tabs: topTabs,
++                    panels: panels
++                ))
++            }
++        } else {
++            self.pendingBottomTabsComponent = nil
+         }
+         
+         // A forum's side list: its top topic icons as tags, right under the search field, in and out of the search.
+@@ -1878,7 +1898,9 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
+         }
+ 
+         var effectiveStorySubscriptions: EngineStorySubscriptions?
+-        if let controller = self.controller, case .forum = controller.location {
++        if FgramSettingsStore.shared.current().stories.hideStoriesBar {
++            effectiveStorySubscriptions = nil
++        } else if let controller = self.controller, case .forum = controller.location {
+             effectiveStorySubscriptions = nil
+         } else if let controller = self.controller, case .savedMessagesChats = controller.location {
+             // A thread list, like a forum's: stories would take the header's title.
+@@ -2205,6 +2227,56 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
+                 })
+             }
+         }
++
++        if let bottomTabs = self.pendingBottomTabsComponent {
++            let bottomFolderTabsView: ComponentView<Empty>
++            var bottomTabsTransition = ComponentTransition(transition)
++            if let current = self.bottomFolderTabsView {
++                bottomFolderTabsView = current
++            } else {
++                bottomFolderTabsView = ComponentView()
++                self.bottomFolderTabsView = bottomFolderTabsView
++                bottomTabsTransition = .immediate
++            }
++            let bottomAvailableWidth = max(0.0, layout.size.width - layout.safeInsets.left - layout.safeInsets.right)
++            let bottomTabsSize = bottomFolderTabsView.update(
++                transition: bottomTabsTransition,
++                component: AnyComponent(HeaderPanelContainerComponent(
++                    theme: self.presentationData.theme,
++                    tabs: bottomTabs,
++                    panels: []
++                )),
++                environment: {},
++                containerSize: CGSize(width: bottomAvailableWidth, height: 100.0)
++            )
++            var anchorBottomInset = insets.bottom
++            if let toolbarView = self.toolbar?.view {
++                anchorBottomInset = max(anchorBottomInset, layout.size.height - toolbarView.frame.minY + 4.0)
++            }
++            let bottomTabsFrame = CGRect(
++                origin: CGPoint(x: layout.safeInsets.left, y: layout.size.height - anchorBottomInset - bottomTabsSize.height - 4.0),
++                size: bottomTabsSize
++            )
++            if let tabsComponentView = bottomFolderTabsView.view {
++                if tabsComponentView.superview == nil {
++                    self.view.addSubview(tabsComponentView)
++                    tabsComponentView.alpha = 0.0
++                }
++                if let toolbarView = self.toolbar?.view {
++                    self.view.insertSubview(tabsComponentView, belowSubview: toolbarView)
++                }
++                bottomTabsTransition.setFrame(view: tabsComponentView, frame: bottomTabsFrame)
++                ComponentTransition(transition).setAlpha(view: tabsComponentView, alpha: 1.0)
++            }
++            insets.bottom = anchorBottomInset + bottomTabsSize.height + 6.0
++        } else if let bottomFolderTabsView = self.bottomFolderTabsView {
++            self.bottomFolderTabsView = nil
++            if let tabsComponentView = bottomFolderTabsView.view {
++                ComponentTransition(transition).setAlpha(view: tabsComponentView, alpha: 0.0, completion: { [weak tabsComponentView] _ in
++                    tabsComponentView?.removeFromSuperview()
++                })
++            }
++        }
+         
+         var childrenLayout = layout
+         childrenLayout.intrinsicInsets = UIEdgeInsets(top: visualNavigationHeight, left: childrenLayout.intrinsicInsets.left, bottom: childrenLayout.intrinsicInsets.bottom, right: childrenLayout.intrinsicInsets.right)
+@@ -2749,6 +2821,9 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
+ }
+ 
+ public func shouldDisplayStoriesInChatListHeader(storySubscriptions: EngineStorySubscriptions, isHidden: Bool) -> Bool {
++    if FgramSettingsStore.shared.current().stories.hideStoriesBar {
++        return false
++    }
+     if !storySubscriptions.items.isEmpty {
+         return true
+     }
+diff --git a/submodules/ChatListUI/Sources/Node/ChatListItem.swift b/submodules/ChatListUI/Sources/Node/ChatListItem.swift
+index fda06c0..a1cd99b 100644
+--- a/submodules/ChatListUI/Sources/Node/ChatListItem.swift
++++ b/submodules/ChatListUI/Sources/Node/ChatListItem.swift
+@@ -29,6 +29,7 @@ import MultilineTextComponent
+ import MultilineTextWithEntitiesComponent
+ import ShimmerEffect
+ import GlassBackgroundComponent
++import FgramCore
+ 
+ public enum ChatListItemContent {
+     public final class ThreadInfo: Equatable {
+@@ -555,7 +556,10 @@ public class ChatListItem: ListViewItem {
+     public let selectable: Bool = true
+     
+     public var approximateHeight: CGFloat {
+-        return self.hiddenOffset ? 0.0 : 44.0
++        if self.hiddenOffset {
++            return 0.0
++        }
++        return FgramSettingsStore.shared.current().chatList.compactRows ? 36.0 : 44.0
+     }
+     
+     let header: ListViewItemHeader?
+@@ -2292,6 +2296,9 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
+             }
+             
+             var avatarDiameter = min(60.0, floor(item.presentationData.fontSize.baseDisplaySize * 60.0 / 17.0))
++            if FgramSettingsStore.shared.current().chatList.compactRows {
++                avatarDiameter = min(46.0, floor(avatarDiameter * 0.78))
++            }
+             
+             if case let .peer(peerData) = item.content, let customMessageListData = peerData.customMessageListData, customMessageListData.commandPrefix != nil {
+                 avatarDiameter = 40.0
+@@ -2872,6 +2879,9 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
+             
+             // if changed, adjust setupItem accordingly
+             var avatarDiameter = min(60.0, floor(item.presentationData.fontSize.baseDisplaySize * 60.0 / 17.0))
++            if FgramSettingsStore.shared.current().chatList.compactRows {
++                avatarDiameter = min(46.0, floor(avatarDiameter * 0.78))
++            }
+             let avatarLeftEdgeInset: CGFloat = item.useCommunityViewLayout ? 10.0 : 16.0
+             let avatarLeftInset: CGFloat
+             
+@@ -3948,13 +3958,15 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
+                                 currentCredibilityIconContent = .text(color: item.presentationData.theme.chat.message.incoming.scamColor, string: item.presentationData.strings.Message_ScamAccount.uppercased())
+                             } else if peer.isFake {
+                                 currentCredibilityIconContent = .text(color: item.presentationData.theme.chat.message.incoming.scamColor, string: item.presentationData.strings.Message_FakeAccount.uppercased())
+-                            } else if let emojiStatus = peer.emojiStatus {
+-                                currentStatusIconContent = .animation(content: .customEmoji(fileId: emojiStatus.fileId), size: CGSize(width: 32.0, height: 32.0), placeholderColor: item.presentationData.theme.list.mediaPlaceholderColor, themeColor: item.presentationData.theme.list.itemAccentColor, loopMode: .count(2))
+-                                if let color = emojiStatus.color {
+-                                    currentStatusIconParticleColor = UIColor(rgb: UInt32(bitPattern: color))
++                            } else if !FgramSettingsStore.shared.current().chatList.hidePremiumBadges {
++                                if let emojiStatus = peer.emojiStatus {
++                                    currentStatusIconContent = .animation(content: .customEmoji(fileId: emojiStatus.fileId), size: CGSize(width: 32.0, height: 32.0), placeholderColor: item.presentationData.theme.list.mediaPlaceholderColor, themeColor: item.presentationData.theme.list.itemAccentColor, loopMode: .count(2))
++                                    if let color = emojiStatus.color {
++                                        currentStatusIconParticleColor = UIColor(rgb: UInt32(bitPattern: color))
++                                    }
++                                } else if peer.isPremium && !premiumConfiguration.isPremiumDisabled {
++                                    currentCredibilityIconContent = .premium(color: item.presentationData.theme.list.itemAccentColor)
+                                 }
+-                            } else if peer.isPremium && !premiumConfiguration.isPremiumDisabled {
+-                                currentCredibilityIconContent = .premium(color: item.presentationData.theme.list.itemAccentColor)
+                             }
+                             
+                             if peer.isVerified {
+@@ -3981,13 +3993,15 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
+                         currentCredibilityIconContent = .text(color: item.presentationData.theme.chat.message.incoming.scamColor, string: item.presentationData.strings.Message_ScamAccount.uppercased())
+                     } else if peer.isFake {
+                         currentCredibilityIconContent = .text(color: item.presentationData.theme.chat.message.incoming.scamColor, string: item.presentationData.strings.Message_FakeAccount.uppercased())
+-                    } else if let emojiStatus = peer.emojiStatus {
+-                        currentStatusIconContent = .animation(content: .customEmoji(fileId: emojiStatus.fileId), size: CGSize(width: 32.0, height: 32.0), placeholderColor: item.presentationData.theme.list.mediaPlaceholderColor, themeColor: item.presentationData.theme.list.itemAccentColor, loopMode: .count(2))
+-                        if let color = emojiStatus.color {
+-                            currentStatusIconParticleColor = UIColor(rgb: UInt32(bitPattern: color))
++                    } else if !FgramSettingsStore.shared.current().chatList.hidePremiumBadges {
++                        if let emojiStatus = peer.emojiStatus {
++                            currentStatusIconContent = .animation(content: .customEmoji(fileId: emojiStatus.fileId), size: CGSize(width: 32.0, height: 32.0), placeholderColor: item.presentationData.theme.list.mediaPlaceholderColor, themeColor: item.presentationData.theme.list.itemAccentColor, loopMode: .count(2))
++                            if let color = emojiStatus.color {
++                                currentStatusIconParticleColor = UIColor(rgb: UInt32(bitPattern: color))
++                            }
++                        } else if peer.isPremium && !premiumConfiguration.isPremiumDisabled {
++                            currentCredibilityIconContent = .premium(color: item.presentationData.theme.list.itemAccentColor)
+                         }
+-                    } else if peer.isPremium && !premiumConfiguration.isPremiumDisabled {
+-                        currentCredibilityIconContent = .premium(color: item.presentationData.theme.list.itemAccentColor)
+                     }
+                     
+                     if peer.isVerified {
+@@ -4221,7 +4235,7 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
+             let textArguments = TextNodeLayoutArguments(
+                 attributedString: tintedText.text,
+                 backgroundColor: nil,
+-                maximumNumberOfLines: (authorAttributedString == nil && itemTags.isEmpty && forumThread == nil && topForumTopicItems.isEmpty) ? 2 : 1,
++                maximumNumberOfLines: (!FgramSettingsStore.shared.current().chatList.compactRows && authorAttributedString == nil && itemTags.isEmpty && forumThread == nil && topForumTopicItems.isEmpty) ? 2 : 1,
+                 truncationType: .end,
+                 constrainedSize: CGSize(width: textMaxWidth, height: .greatestFiniteMagnitude),
+                 alignment: .natural,
+@@ -4445,6 +4459,15 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
+                 peerRevealOptions = []
+                 peerLeftRevealOptions = []
+             }
++
++            let fgramChatList = FgramSettingsStore.shared.current().chatList
++            if fgramChatList.disableChatSwipeActions {
++                peerRevealOptions = []
++                peerLeftRevealOptions = []
++            } else if !fgramChatList.swipeToDelete {
++                peerRevealOptions.removeAll(where: { $0.key == RevealOptionKey.delete.rawValue })
++                peerLeftRevealOptions.removeAll(where: { $0.key == RevealOptionKey.delete.rawValue })
++            }
+             
+             let (onlineLayout, onlineApply) = onlineLayout(online, onlineIsVoiceChat)
+             var animateContent = false
+@@ -4467,7 +4490,11 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
+                 itemHeight = titleLayout.size.height + measureLayout.size.height * textLineCount + 24.0
+             } else {
+                 itemHeight += titleLayout.size.height
+-                itemHeight += measureLayout.size.height * 3.0
++                if FgramSettingsStore.shared.current().chatList.compactRows {
++                    itemHeight += measureLayout.size.height * 2.0 + 4.0
++                } else {
++                    itemHeight += measureLayout.size.height * 3.0
++                }
+                 itemHeight += titleSpacing
+                 itemHeight += authorSpacing
+             }
+diff --git a/submodules/TabBarUI/BUILD b/submodules/TabBarUI/BUILD
+index 950db81..349058b 100644
+--- a/submodules/TabBarUI/BUILD
++++ b/submodules/TabBarUI/BUILD
+@@ -21,6 +21,7 @@ swift_library(
+         "//submodules/TelegramUI/Components/TabBarComponent",
+         "//submodules/TelegramUI/Components/TabBarLayout",
+         "//submodules/TelegramUI/Components/GlassControls",
++        "//submodules/Fgram:FgramCore",
+     ],
+     visibility = [
+         "//visibility:public",
+diff --git a/submodules/TabBarUI/Sources/TabBarContollerNode.swift b/submodules/TabBarUI/Sources/TabBarContollerNode.swift
+index 128c538..25a4ee9 100644
+--- a/submodules/TabBarUI/Sources/TabBarContollerNode.swift
++++ b/submodules/TabBarUI/Sources/TabBarContollerNode.swift
+@@ -8,6 +8,7 @@ import ComponentDisplayAdapters
+ import TabBarComponent
+ import TabBarLayout
+ import GlassControls
++import FgramCore
+ 
+ final class TabBarControllerNode: ASDisplayNode {
+     private struct Params: Equatable {
+@@ -17,19 +18,22 @@ final class TabBarControllerNode: ASDisplayNode {
+         let currentControllerSearchState: ViewController.TabBarSearchState?
+         /// The side placement depends on it, and with it the bottom inset the tab gets.
+         let itemCount: Int
++        let fgramTabs: FgramTabSettings
+         
+         init(
+             layout: ContainerViewLayout,
+             toolbar: Toolbar?,
+             isTabBarHidden: Bool,
+             currentControllerSearchState: ViewController.TabBarSearchState?,
+-            itemCount: Int
++            itemCount: Int,
++            fgramTabs: FgramTabSettings
+         ) {
+             self.layout = layout
+             self.toolbar = toolbar
+             self.isTabBarHidden = isTabBarHidden
+             self.currentControllerSearchState = currentControllerSearchState
+             self.itemCount = itemCount
++            self.fgramTabs = fgramTabs
+         }
+     }
+     
+@@ -211,7 +215,7 @@ final class TabBarControllerNode: ASDisplayNode {
+     
+     /// The bottom inset the current tab gets, or nil to leave the tab's own.
+     func containerLayoutUpdated(_ layout: ContainerViewLayout, toolbar: Toolbar?, transition: ContainedViewLayoutTransition) -> CGFloat? {
+-        let params = Params(layout: layout, toolbar: toolbar, isTabBarHidden: self.tabBarHidden, currentControllerSearchState: self.currentController?.tabBarSearchState, itemCount: self.tabBarItems.count)
++        let params = Params(layout: layout, toolbar: toolbar, isTabBarHidden: self.tabBarHidden, currentControllerSearchState: self.currentController?.tabBarSearchState, itemCount: self.tabBarItems.count, fgramTabs: FgramSettingsStore.shared.current().tabs)
+         if let layoutResult = self.layoutResult, layoutResult.params == params {
+             return layoutResult.bottomInset
+         } else {
+@@ -224,7 +228,7 @@ final class TabBarControllerNode: ASDisplayNode {
+         }
+     }
+     
+-    private func requestUpdate() {
++    func requestUpdate() {
+         self.isUpdateRequested = true
+         self.view.setNeedsLayout()
+     }
+@@ -267,6 +271,16 @@ final class TabBarControllerNode: ASDisplayNode {
+             tabBarBottomInset = max(panelsBottomInset, keyboardBottomInset)
+             tabBarSideInset = sideInset
+         }
++        let fgramSideAdjustment: CGFloat
++        switch params.fgramTabs.panelWidthPreset {
++        case .compact:
++            fgramSideAdjustment = 24.0
++        case .standard:
++            fgramSideAdjustment = 0.0
++        case .wide:
++            fgramSideAdjustment = -10.0
++        }
++        let effectiveTabBarSideInset = max(6.0, tabBarSideInset + fgramSideAdjustment)
+ 
+         let previousAppliedPlacement = self.tabBarView.view == nil ? nil : self.appliedPlacement
+         let appliedPlacement = TabBarAppliedPlacement(placement: sidePlacement, containerSize: params.layout.size, isHidden: self.tabBarHidden)
+@@ -339,9 +353,13 @@ final class TabBarControllerNode: ASDisplayNode {
+                         }
+                     )
+                 },
+-                search: sidePlacement != nil ? nil : self.currentController?.tabBarSearchState.flatMap { tabBarSearchState in
++                search: {
++                    guard sidePlacement == nil, params.fgramTabs.showSearchNearTabBar else {
++                        return nil
++                    }
++                    let isActive = self.currentController?.tabBarSearchState?.isActive ?? false
+                     return TabBarComponent.Search(
+-                        isActive: tabBarSearchState.isActive,
++                        isActive: isActive,
+                         activate: { [weak self] in
+                             guard let self else {
+                                 return
+@@ -355,15 +373,15 @@ final class TabBarControllerNode: ASDisplayNode {
+                             self.deactivateSearch()
+                         }
+                     )
+-                },
++                }(),
+                 selectedId: selectedId,
+-                outerInsets: UIEdgeInsets(top: 0.0, left: tabBarSideInset, bottom: tabBarBottomInset, right: tabBarSideInset),
++                outerInsets: UIEdgeInsets(top: 0.0, left: effectiveTabBarSideInset, bottom: tabBarBottomInset, right: effectiveTabBarSideInset),
+                 axis: sidePlacement == nil ? .horizontal : .vertical,
+                 isCompact: isCompact,
+                 usesSystemLayout: !isWide
+             )),
+             environment: {},
+-            containerSize: sidePlacement?.frame.size ?? CGSize(width: params.layout.size.width - tabBarSideInset * 2.0, height: 100.0)
++            containerSize: sidePlacement?.frame.size ?? CGSize(width: params.layout.size.width - effectiveTabBarSideInset * 2.0, height: 100.0)
+         )
+         let tabBarFrame: CGRect
+         if let sidePlacement {
+diff --git a/submodules/TabBarUI/Sources/TabBarController.swift b/submodules/TabBarUI/Sources/TabBarController.swift
+index ff6ddbf..f4cd3e1 100644
+--- a/submodules/TabBarUI/Sources/TabBarController.swift
++++ b/submodules/TabBarUI/Sources/TabBarController.swift
+@@ -4,6 +4,7 @@ import AsyncDisplayKit
+ import SwiftSignalKit
+ import Display
+ import TelegramPresentationData
++import FgramCore
+ 
+ public final class TabBarItemInfo: NSObject {
+     public let previewing: Bool
+@@ -207,6 +208,7 @@ open class TabBarControllerImpl: ViewController, TabBarController {
+     
+     private var theme: PresentationTheme
+     private var strings: PresentationStrings
++    private var fgramSettingsObserver: NSObjectProtocol?
+     
+     public init(theme: PresentationTheme, strings: PresentationStrings) {
+         self.theme = theme
+@@ -222,6 +224,18 @@ open class TabBarControllerImpl: ViewController, TabBarController {
+                 controller.scrollToTop?()
+             }
+         }
++
++        self.fgramSettingsObserver = NotificationCenter.default.addObserver(forName: FgramSettingsStore.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
++            guard let self else {
++                return
++            }
++            if self.isNodeLoaded {
++                self.tabBarControllerNode.requestUpdate()
++            }
++            if let layout = self.validLayout {
++                self.containerLayoutUpdated(layout, transition: .animated(duration: 0.2, curve: .easeInOut))
++            }
++        }
+     }
+ 
+     required public init(coder aDecoder: NSCoder) {
+@@ -229,6 +243,9 @@ open class TabBarControllerImpl: ViewController, TabBarController {
+     }
+     
+     deinit {
++        if let fgramSettingsObserver = self.fgramSettingsObserver {
++            NotificationCenter.default.removeObserver(fgramSettingsObserver)
++        }
+         self.pendingControllerDisposable.dispose()
+     }
+     
+@@ -308,10 +325,11 @@ open class TabBarControllerImpl: ViewController, TabBarController {
+                             options.insert(.input)
+                         }
+                         let bottomInset: CGFloat = validLayout.insets(options: options).bottom
++                        let fgramHeightDelta = max(-14.0, min(24.0, CGFloat(FgramSettingsStore.shared.current().tabs.panelHeightOffset)))
+                         if !validLayout.safeInsets.left.isZero {
+-                            tabBarHeight = 34.0 + bottomInset
++                            tabBarHeight = max(36.0, 34.0 + fgramHeightDelta) + bottomInset
+                         } else {
+-                            tabBarHeight = 49.0 + bottomInset
++                            tabBarHeight = max(36.0, 49.0 + fgramHeightDelta) + bottomInset
+                         }
+                         updatedLayout.intrinsicInsets.bottom = tabBarHeight
+                     }
+@@ -1018,10 +1036,11 @@ open class TabBarControllerImpl: ViewController, TabBarController {
+                 options.insert(.input)
+             }
+             let bottomInset: CGFloat = updatedLayout.insets(options: options).bottom
++            let fgramHeightDelta = max(-14.0, min(24.0, CGFloat(FgramSettingsStore.shared.current().tabs.panelHeightOffset)))
+             if !updatedLayout.safeInsets.left.isZero {
+-                tabBarHeight = 34.0 + bottomInset
++                tabBarHeight = max(36.0, 34.0 + fgramHeightDelta) + bottomInset
+             } else {
+-                tabBarHeight = 49.0 + bottomInset
++                tabBarHeight = max(36.0, 49.0 + fgramHeightDelta) + bottomInset
+             }
+             if !self.tabBarControllerNode.tabBarHidden && self.tabBarControllerNode.sidePlacement(for: layout) == nil {
+                 updatedLayout.intrinsicInsets.bottom = tabBarHeight
+diff --git a/submodules/TelegramUI/Components/ChatListHeaderComponent/BUILD b/submodules/TelegramUI/Components/ChatListHeaderComponent/BUILD
+index 4f07a69..eee0caf 100644
+--- a/submodules/TelegramUI/Components/ChatListHeaderComponent/BUILD
++++ b/submodules/TelegramUI/Components/ChatListHeaderComponent/BUILD
+@@ -27,6 +27,7 @@ swift_library(
+         "//submodules/TelegramUI/Components/GlassBackgroundComponent",
+         "//submodules/TelegramUI/Components/SideColumnLayout",
+         "//submodules/TelegramUI/Components/NavigationBarComponent",
++        "//submodules/Fgram:FgramCore",
+     ],
+     visibility = [
+         "//visibility:public",
+diff --git a/submodules/TelegramUI/Components/ChatListHeaderComponent/Sources/ChatListHeaderComponent.swift b/submodules/TelegramUI/Components/ChatListHeaderComponent/Sources/ChatListHeaderComponent.swift
+index 44d4c39..cfbbfa5 100644
+--- a/submodules/TelegramUI/Components/ChatListHeaderComponent/Sources/ChatListHeaderComponent.swift
++++ b/submodules/TelegramUI/Components/ChatListHeaderComponent/Sources/ChatListHeaderComponent.swift
+@@ -8,6 +8,7 @@ import ChatListTitleView
+ import StoryPeerListComponent
+ import TelegramCore
+ import NavigationBarComponent
++import FgramCore
+ 
+ /// The chat list's header: the generic navigation bar row (`NavigationBarComponent`) plus what only the chat
+ /// list has: the story list, the chat-list title (network status, lock, emoji status) and the proxy button.
+@@ -360,7 +361,7 @@ public final class ChatListHeaderComponent: Component {
+         /// list's root sets `chatListTitle`, a forum sets `titleComponent`.
+         private func navigationBarContent(_ content: Content, isSecondary: Bool, component: ChatListHeaderComponent) -> NavigationBarComponent.Content {
+             let title: NavigationBarComponent.Title
+-            if !isSecondary && component.storySubscriptions != nil {
++            if !isSecondary && (component.storySubscriptions != nil || FgramSettingsStore.shared.current().chatList.hideChatsTitle) {
+                 title = .text("")
+             } else if let chatListTitle = content.chatListTitle {
+                 title = .custom(AnyComponent(ChatListTitleComponent(
+@@ -466,7 +467,7 @@ public final class ChatListHeaderComponent: Component {
+                 var primaryTitleHasLock = false
+                 var primaryTitleHasActivity = false
+                 var primaryTitlePeerStatus: StoryPeerListComponent.PeerStatus?
+-                if let primaryContent = component.primaryContent {
++                if let primaryContent = component.primaryContent, !FgramSettingsStore.shared.current().chatList.hideChatsTitle {
+                     if let chatListTitle = primaryContent.chatListTitle {
+                         primaryTitle = chatListTitle.text
+                         primaryTitleHasLock = chatListTitle.isPasscodeSet
+diff --git a/submodules/TelegramUI/Components/Stories/StoryContainerScreen/BUILD b/submodules/TelegramUI/Components/Stories/StoryContainerScreen/BUILD
+index 575650f..f1c09a5 100644
+--- a/submodules/TelegramUI/Components/Stories/StoryContainerScreen/BUILD
++++ b/submodules/TelegramUI/Components/Stories/StoryContainerScreen/BUILD
+@@ -48,6 +48,7 @@ swift_library(
+         "//submodules/TelegramUI/Components/LegacyInstantVideoController",
+         "//submodules/TelegramUI/Components/EntityKeyboard",
+         "//submodules/TelegramUI/Components/Stories/StoryFooterPanelComponent",
++        "//submodules/Fgram:FgramCore",
+         "//submodules/TelegramUI/Components/Stories/PeerListItemComponent",
+         "//submodules/TelegramUI/Components/ShareWithPeersScreen",
+         "//submodules/TelegramUI/Components/MediaEditorScreen",
+diff --git a/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryItemSetContainerComponent.swift b/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryItemSetContainerComponent.swift
+index 55e255d..ad0d047 100644
+--- a/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryItemSetContainerComponent.swift
++++ b/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryItemSetContainerComponent.swift
+@@ -15,6 +15,7 @@ import UndoUI
+ import ContextUI
+ import TelegramCore
+ import AvatarNode
++import FgramCore
+ import MediaEditorScreen
+ import ImageCompression
+ import ShareWithPeersScreen
+@@ -1960,7 +1961,7 @@ public final class StoryItemSetContainerComponent: Component {
+                         } else if component.slice.effectivePeer.id != component.context.account.peerId, !component.slice.item.storyItem.isPending, case let .user(user) = component.slice.peer, let botInfo = user.botInfo, botInfo.flags.contains(.canEdit) {
+                             displayFooterViews = false
+                         }
+-                        if component.slice.item.storyItem.isForwardingDisabled {
++                        if component.slice.item.storyItem.isForwardingDisabled && !FgramSettingsStore.shared.current().stories.allowRepostToStory {
+                             canShare = false
+                         }
+                         
+@@ -3405,7 +3406,7 @@ public final class StoryItemSetContainerComponent: Component {
+                             }
+                         },
+                         timeoutAction: nil,
+-                        forwardAction: (!isLiveStream && component.slice.item.storyItem.isPublic && !component.slice.item.storyItem.isForwardingDisabled) ? { [weak self] in
++                        forwardAction: (!isLiveStream && component.slice.item.storyItem.isPublic && (!component.slice.item.storyItem.isForwardingDisabled || FgramSettingsStore.shared.current().stories.allowRepostToStory)) ? { [weak self] in
+                             guard let self else {
+                                 return
+                             }
+@@ -7553,7 +7554,7 @@ public final class StoryItemSetContainerComponent: Component {
+                             }
+                             self.beginPictureInPicture()
+                         })))
+-                    } else if !component.slice.item.storyItem.isForwardingDisabled {
++                    } else if !component.slice.item.storyItem.isForwardingDisabled || FgramSettingsStore.shared.current().stories.allowRepostToStory {
+                         let saveText: String = component.strings.Story_Context_SaveToGallery
+                         items.append(.action(ContextMenuActionItem(text: saveText, icon: { theme in
+                             return generateTintedImage(image: UIImage(bundleImageName: accountUser.isPremium ? "Chat/Context Menu/Download" : "Chat/Context Menu/DownloadLocked"), color: theme.contextMenu.primaryColor)
+diff --git a/submodules/TelegramUI/Components/Stories/StoryFooterPanelComponent/BUILD b/submodules/TelegramUI/Components/Stories/StoryFooterPanelComponent/BUILD
+index b425733..92f09bf 100644
+--- a/submodules/TelegramUI/Components/Stories/StoryFooterPanelComponent/BUILD
++++ b/submodules/TelegramUI/Components/Stories/StoryFooterPanelComponent/BUILD
+@@ -23,6 +23,7 @@ swift_library(
+         "//submodules/SemanticStatusNode",
+         "//submodules/AnimatedCountLabelNode",
+         "//submodules/TelegramUI/Components/MessageInputActionButtonComponent",
++        "//submodules/Fgram:FgramCore",
+     ],
+     visibility = [
+         "//visibility:public",
+diff --git a/submodules/TelegramUI/Components/Stories/StoryFooterPanelComponent/Sources/StoryFooterPanelComponent.swift b/submodules/TelegramUI/Components/Stories/StoryFooterPanelComponent/Sources/StoryFooterPanelComponent.swift
+index de1d713..ae7de46 100644
+--- a/submodules/TelegramUI/Components/Stories/StoryFooterPanelComponent/Sources/StoryFooterPanelComponent.swift
++++ b/submodules/TelegramUI/Components/Stories/StoryFooterPanelComponent/Sources/StoryFooterPanelComponent.swift
+@@ -13,6 +13,7 @@ import SwiftSignalKit
+ import TelegramPresentationData
+ import AnimatedCountLabelNode
+ import MessageInputActionButtonComponent
++import FgramCore
+ 
+ // Every counter of the footer (views, reactions, reposts) reads in the same compact form, "151.1K" or "1.2M".
+ func storyFooterCountSegment(_ count: Int) -> AnimatedCountLabelView.Segment {
+@@ -827,7 +828,9 @@ public final class StoryFooterPanelComponent: Component {
+                     likeStatsTransition.setBounds(view: likeStatsText, bounds: CGRect(origin: CGPoint(), size: likeStatsFrame.size))
+                 }
+                 
++                let fgramAllowRepost = FgramSettingsStore.shared.current().stories.allowRepostToStory
+                 if component.canShare {
++                    if fgramAllowRepost {
+                     let forwardStatsText: AnimatedCountLabelView
+                     if let current = self.forwardStatsText {
+                         forwardStatsText = current
+@@ -931,6 +934,16 @@ public final class StoryFooterPanelComponent: Component {
+                         forwardStatsTransition.setPosition(view: forwardStatsText, position: forwardStatsFrame.center)
+                         forwardStatsTransition.setBounds(view: forwardStatsText, bounds: CGRect(origin: CGPoint(), size: forwardStatsFrame.size))
+                     }
++                    } else {
++                        if let repostButton = self.repostButton {
++                            self.repostButton = nil
++                            repostButton.view?.removeFromSuperview()
++                        }
++                        if let forwardStatsText = self.forwardStatsText {
++                            self.forwardStatsText = nil
++                            forwardStatsText.removeFromSuperview()
++                        }
++                    }
+                     
+                     let forwardButtonSize = forwardButton.update(
+                         transition: likeStatsTransition,
+diff --git a/submodules/TelegramUI/Components/TabBarComponent/BUILD b/submodules/TelegramUI/Components/TabBarComponent/BUILD
+index a6655ef..8d63475 100644
+--- a/submodules/TelegramUI/Components/TabBarComponent/BUILD
++++ b/submodules/TelegramUI/Components/TabBarComponent/BUILD
+@@ -26,6 +26,7 @@ swift_library(
+         "//submodules/SearchBarNode",
+         "//submodules/TelegramUI/Components/TabSelectionRecognizer",
+         "//submodules/TelegramUI/Components/TabBarLayout",
++        "//submodules/Fgram:FgramCore",
+     ],
+     visibility = [
+         "//visibility:public",
+diff --git a/submodules/TelegramUI/Components/TabBarComponent/Sources/TabBarComponent.swift b/submodules/TelegramUI/Components/TabBarComponent/Sources/TabBarComponent.swift
+index 82ac96d..815f31e 100644
+--- a/submodules/TelegramUI/Components/TabBarComponent/Sources/TabBarComponent.swift
++++ b/submodules/TelegramUI/Components/TabBarComponent/Sources/TabBarComponent.swift
+@@ -14,6 +14,7 @@ import AppBundle
+ import SearchBarNode
+ import TabSelectionRecognizer
+ import TabBarLayout
++import FgramCore
+ 
+ /// The items VoiceOver may reach: while search is active every item but the selected one is faded out.
+ func tabBarAccessibleItemIds<Id: Hashable>(ids: [Id], selectedId: Id?, isSearchActive: Bool) -> [Id] {
+@@ -881,9 +882,20 @@ public final class TabBarComponent: Component {
+         }
+         
+         func update(component: TabBarComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
++            let fgramTabs = FgramSettingsStore.shared.current().tabs
++            let heightDelta: CGFloat = max(-14.0, min(24.0, CGFloat(fgramTabs.panelHeightOffset)))
+             let innerInset: CGFloat = 4.0
+             let isSystemLayout = component.axis == .horizontal && !component.isCompact && component.usesSystemLayout
+-            let availableSize = CGSize(width: isSystemLayout ? availableSize.width : min(500.0, availableSize.width), height: availableSize.height)
++            let presetMaxWidth: CGFloat
++            switch fgramTabs.panelWidthPreset {
++            case .compact:
++                presetMaxWidth = 310.0
++            case .standard:
++                presetMaxWidth = isSystemLayout ? availableSize.width : min(500.0, availableSize.width)
++            case .wide:
++                presetMaxWidth = availableSize.width
++            }
++            let availableSize = CGSize(width: min(presetMaxWidth, availableSize.width), height: availableSize.height)
+ 
+             let previousComponent = self.component
+             // A new axis or mode is applied without animation, so the capsule does not morph through
+@@ -904,14 +916,15 @@ public final class TabBarComponent: Component {
+             self.overrideUserInterfaceStyle = component.theme.overallDarkAppearance ? .dark : .light
+ 
+             // The search button is as tall as the bar.
+-            let barHeight: CGFloat
++            let baseBarHeight: CGFloat
+             if isSystemLayout {
+-                barHeight = tabBarSystemBarThickness
++                baseBarHeight = tabBarSystemBarThickness
+             } else if component.isCompact {
+-                barHeight = tabBarCompactBarThickness
++                baseBarHeight = tabBarCompactBarThickness
+             } else {
+-                barHeight = 56.0 + innerInset * 2.0
++                baseBarHeight = 56.0 + innerInset * 2.0
+             }
++            let barHeight: CGFloat = max(36.0, baseBarHeight + heightDelta)
+ 
+             // Each item's title width at the unselected font, as `-[_UITabButton sizeThatFits:]` measures it.
+             var titleWidths: [CGFloat] = []
+@@ -956,13 +969,21 @@ public final class TabBarComponent: Component {
+             } else {
+                 itemsLayout = tabBarItemsLayout(axis: component.axis, isCompact: component.isCompact, unboundItemWidths: titleWidths.map { $0 + 10.0 * 2.0 }, availableLength: availableLength)
+             }
+-            let tabsSize = itemsLayout.size
++            let tabsSize = CGSize(width: itemsLayout.size.width, height: component.axis == .horizontal ? barHeight : itemsLayout.size.height)
++            let verticalOffset = component.axis == .horizontal ? floor((barHeight - itemsLayout.size.height) * 0.5) : 0.0
+ 
+             var selectedItemFrame: CGRect?
+             for index in 0 ..< component.items.count {
+                 let item = component.items[index]
+                 
+                 var itemFrame = itemsLayout.itemFrames[index]
++                if component.axis == .horizontal {
++                    itemFrame.origin.y += verticalOffset
++                    if itemFrame.height > barHeight - 8.0 {
++                        itemFrame.size.height = max(28.0, barHeight - 8.0)
++                        itemFrame.origin.y = floor((barHeight - itemFrame.height) * 0.5)
++                    }
++                }
+                 let itemSize = itemFrame.size
+                 
+                 let itemView: ComponentView<Empty>
+diff --git a/submodules/TelegramUI/Sources/TelegramRootController.swift b/submodules/TelegramUI/Sources/TelegramRootController.swift
+index 66e74ff..502dec2 100644
+--- a/submodules/TelegramUI/Sources/TelegramRootController.swift
++++ b/submodules/TelegramUI/Sources/TelegramRootController.swift
+@@ -1,6 +1,7 @@
+ import Foundation
+ import UIKit
+ import Display
++import FgramCore
+ import AsyncDisplayKit
+ import TelegramCore
+ import SwiftSignalKit
+@@ -94,6 +95,9 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
+     
+     private var applicationInFocusDisposable: Disposable?
+     private var storyUploadEventsDisposable: Disposable?
++    private var lastShowCallsTab: Bool = false
++    private var lastShowNewsTab: Bool = false
++    private var fgramSettingsObserver: NSObjectProtocol?
+     
+     override public var minimizedContainer: MinimizedContainer? {
+         didSet {
+@@ -141,6 +145,13 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
+                 moveStorySource(engine: self.context.engine, peerId: self.context.account.peerId, from: Int64(stableId), to: Int64(id))
+             })
+         }
++
++        self.fgramSettingsObserver = NotificationCenter.default.addObserver(forName: FgramSettingsStore.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
++            guard let self else {
++                return
++            }
++            self.updateRootControllers(showCallsTab: self.lastShowCallsTab, showNewsTab: self.lastShowNewsTab)
++        }
+     }
+     
+     required public init(coder aDecoder: NSCoder) {
+@@ -148,6 +159,9 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
+     }
+     
+     deinit {
++        if let fgramSettingsObserver = self.fgramSettingsObserver {
++            NotificationCenter.default.removeObserver(fgramSettingsObserver)
++        }
+         self.permissionsDisposable?.dispose()
+         self.presentationDataDisposable?.dispose()
+         self.applicationInFocusDisposable?.dispose()
+@@ -203,7 +217,18 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
+         super.containerLayoutUpdated(layout, transition: transition)
+     }
+     
++    private func fgramResolvedTabVisibility(showCallsTab: Bool, showNewsTab: Bool) -> (calls: Bool, contacts: Bool, news: Bool) {
++        let tabSettings = FgramSettingsStore.shared.current().tabs
++        let effectiveNews = showNewsTab && !tabSettings.hideNewsTab
++        let effectiveCalls = showCallsTab && !tabSettings.hideCallsTab
++        let effectiveContacts = tabSettings.showContactsTab
++        return (effectiveCalls, effectiveContacts, effectiveNews)
++    }
++
+     public func addRootControllers(showCallsTab: Bool, showNewsTab: Bool) {
++        self.lastShowCallsTab = showCallsTab
++        self.lastShowNewsTab = showNewsTab
++        let resolvedTabs = self.fgramResolvedTabVisibility(showCallsTab: showCallsTab, showNewsTab: showNewsTab)
+         let tabBarController = TabBarControllerImpl(theme: self.presentationData.theme, strings: self.presentationData.strings)
+         tabBarController.navigationPresentation = .master
+         // The server's killswitch for swipes between tabs: any value turns them off, from the next swipe on.
+@@ -228,14 +253,14 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
+         contactsController.switchToChatsController = {  [weak self] in
+             self?.openChatsController(activateSearch: false)
+         }
+-        if !showNewsTab {
++        if resolvedTabs.contacts {
+             controllers.append(contactsController)
+         }
+         
+-        if showCallsTab {
++        if resolvedTabs.calls {
+             controllers.append(callListController)
+         }
+-        if showNewsTab {
++        if resolvedTabs.news {
+             controllers.append(newsController)
+         }
+         controllers.append(chatListController)
+@@ -282,17 +307,20 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
+     }
+         
+     public func updateRootControllers(showCallsTab: Bool, showNewsTab: Bool) {
++        self.lastShowCallsTab = showCallsTab
++        self.lastShowNewsTab = showNewsTab
+         guard let rootTabController = self.rootTabController as? TabBarControllerImpl else {
+             return
+         }
++        let resolvedTabs = self.fgramResolvedTabVisibility(showCallsTab: showCallsTab, showNewsTab: showNewsTab)
+         var controllers: [ViewController] = []
+-        if !showNewsTab {
++        if resolvedTabs.contacts {
+             controllers.append(self.contactsController!)
+         }
+-        if showCallsTab {
++        if resolvedTabs.calls {
+             controllers.append(self.callListController!)
+         }
+-        if showNewsTab, let newsController = self.newsController {
++        if resolvedTabs.news, let newsController = self.newsController {
+             controllers.append(newsController)
+         }
+         controllers.append(self.chatListController!)
