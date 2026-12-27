@@ -115,7 +115,7 @@ public enum FgramSearchIndex {
     ]
 
     public static func search(_ query: String) -> [FgramSearchableItem] {
-        let trimmed = query.trim().lowercased()
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !trimmed.isEmpty else { return allItems }
         return allItems.filter { item in
             if item.title.lowercased().contains(trimmed) { return true }

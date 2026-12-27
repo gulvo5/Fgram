@@ -355,12 +355,12 @@ public final class FgramSettingsController: ViewController, UISearchBarDelegate 
             row.spacing = 10
             row.distribution = .fillEqually
 
-            let a = FgramBentoTileView(title: pair.1, subtitle: pair.2, symbolName: pair.3) { [weak self] in
+            let a = FgramBentoTileView(title: pair.1, subtitle: pair.2, symbolName: pair.3, onTap: { [weak self] in
                 self?.openSection(pair.0, title: pair.1)
-            }
-            let b = FgramBentoTileView(title: pair.5, subtitle: pair.6, symbolName: pair.7) { [weak self] in
+            })
+            let b = FgramBentoTileView(title: pair.5, subtitle: pair.6, symbolName: pair.7, onTap: { [weak self] in
                 self?.openSection(pair.4, title: pair.5)
-            }
+            })
             a.heightAnchor.constraint(equalToConstant: 112).isActive = true
             b.heightAnchor.constraint(equalToConstant: 112).isActive = true
             row.addArrangedSubview(a)
