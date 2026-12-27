@@ -417,7 +417,7 @@ index 860250c..dedf04d 100644
          "//submodules/TelegramUI/Components/MultiAnimationRenderer",
          "//submodules/ComponentFlow",
 diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageBubbleItemNode/Sources/ChatMessageBubbleItemNode.swift b/submodules/TelegramUI/Components/Chat/ChatMessageBubbleItemNode/Sources/ChatMessageBubbleItemNode.swift
-index 6013f52..7c0821b 100644
+index 6013f52..933eaf5 100644
 --- a/submodules/TelegramUI/Components/Chat/ChatMessageBubbleItemNode/Sources/ChatMessageBubbleItemNode.swift
 +++ b/submodules/TelegramUI/Components/Chat/ChatMessageBubbleItemNode/Sources/ChatMessageBubbleItemNode.swift
 @@ -25,6 +25,7 @@ import TelegramStringFormatting
@@ -456,15 +456,15 @@ index 6013f52..7c0821b 100644
              bubbleReactions = mergedMessageReactions(attributes: item.message.attributes, isTags: item.message.areReactionsTags(accountPeerId: item.context.account.peerId)) ?? ReactionsMessageAttribute(canViewList: false, isTags: false, reactions: [], recentPeers: [], topPeers: [])
          } else {
              bubbleReactions = ReactionsMessageAttribute(canViewList: false, isTags: false, reactions: [], recentPeers: [], topPeers: [])
-@@ -2952,7 +2954,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
-                 var viewCount: Int?
+@@ -2953,7 +2955,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                  var dateReplies = 0
                  var starsCount: Int64?
--                var dateReactionsAndPeers = mergedMessageReactionsAndPeers(accountPeerId: item.context.account.peerId, accountPeer: item.associatedData.accountPeer, message: message)
-+                var dateReactionsAndPeers: ([MessageReaction], [EnginePeer]) = FgramSettingsStore.shared.current().messages.hideReactions ? ([], []) : mergedMessageReactionsAndPeers(accountPeerId: item.context.account.peerId, accountPeer: item.associatedData.accountPeer, message: message)
-                 if message.isRestricted(platform: "ios", contentSettings: item.context.currentContentSettings.with { $0 }) {
+                 var dateReactionsAndPeers = mergedMessageReactionsAndPeers(accountPeerId: item.context.account.peerId, accountPeer: item.associatedData.accountPeer, message: message)
+-                if message.isRestricted(platform: "ios", contentSettings: item.context.currentContentSettings.with { $0 }) {
++                if FgramSettingsStore.shared.current().messages.hideReactions || message.isRestricted(platform: "ios", contentSettings: item.context.currentContentSettings.with { $0 }) {
                      dateReactionsAndPeers = ([], [])
                  }
+                 for attribute in message.attributes {
 @@ -4523,7 +4525,36 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
          strongSelf.backgroundWallpaperNode.solidFill = bubbleFill
          strongSelf.backgroundWallpaperNode.setType(type: backgroundType, theme: item.presentationData.theme, essentialGraphics: graphics, maskMode: strongSelf.backgroundMaskMode, backgroundNode: presentationContext.backgroundNode)
@@ -508,8 +508,8 @@ index 6013f52..7c0821b 100644
                          f()
                      case let .openContextMenu(openContextMenu):
 -                        if canAddMessageReactions(message: EngineMessage(openContextMenu.tapMessage)) {
-+                        if case .doubleTap = gesture, FgramSettingsStore.shared.current().messages.doubleTapToEdit, !openContextMenu.tapMessage.effectivelyIncoming(item.context.account.peerId) {
-+                            item.controllerInteraction.setupEditMessage(openContextMenu.tapMessage.id, { _ in })
++                        if case .doubleTap = gesture, FgramSettingsStore.shared.current().messages.doubleTapToEdit, !openContextMenu.tapMessage.effectivelyIncoming(item.context.account.peerId), let fgramEditMessage = item.controllerInteraction.fgramEditMessage {
++                            fgramEditMessage(openContextMenu.tapMessage.id)
 +                        } else if canAddMessageReactions(message: EngineMessage(openContextMenu.tapMessage)) {
                              item.controllerInteraction.updateMessageReaction(openContextMenu.tapMessage, .default, false, nil)
                          } else {
@@ -519,8 +519,8 @@ index 6013f52..7c0821b 100644
                      item.controllerInteraction.clickThroughMessage(self.view, location)
                  } else if case .doubleTap = gesture {
 -                    if canAddMessageReactions(message: EngineMessage(item.message)) {
-+                    if FgramSettingsStore.shared.current().messages.doubleTapToEdit, !item.message.effectivelyIncoming(item.context.account.peerId) {
-+                        item.controllerInteraction.setupEditMessage(item.message.id, { _ in })
++                    if FgramSettingsStore.shared.current().messages.doubleTapToEdit, !item.message.effectivelyIncoming(item.context.account.peerId), let fgramEditMessage = item.controllerInteraction.fgramEditMessage {
++                        fgramEditMessage(item.message.id)
 +                    } else if canAddMessageReactions(message: EngineMessage(item.message)) {
                          item.controllerInteraction.updateMessageReaction(item.message, .default, false, nil)
                      }
@@ -751,6 +751,18 @@ index b7dc2a9..2859550 100644
          self.updateActivity()
          
          var cleanText = text
+diff --git a/submodules/TelegramUI/Components/ChatControllerInteraction/Sources/ChatControllerInteraction.swift b/submodules/TelegramUI/Components/ChatControllerInteraction/Sources/ChatControllerInteraction.swift
+index 8ebe8b4..100e588 100644
+--- a/submodules/TelegramUI/Components/ChatControllerInteraction/Sources/ChatControllerInteraction.swift
++++ b/submodules/TelegramUI/Components/ChatControllerInteraction/Sources/ChatControllerInteraction.swift
+@@ -387,6 +387,7 @@ public final class ChatControllerInteraction: ChatControllerInteractionProtocol
+     public var feedMentionTapped: ((EngineMessage.Id) -> Void)?
+     /// This message's forward header opened its source (reads.md §5: `open_channel` of a source channel).
+     public var feedForwardHeaderTapped: ((EngineMessage.Id) -> Void)?
++    public var fgramEditMessage: ((EngineMessage.Id) -> Void)?
+     
+     private var isOpeningMediaValue: Bool = false
+     public var isOpeningMedia: Bool {
 diff --git a/submodules/TelegramUI/Components/ChatMediaSend/BUILD b/submodules/TelegramUI/Components/ChatMediaSend/BUILD
 index 68c5295..a60412e 100644
 --- a/submodules/TelegramUI/Components/ChatMediaSend/BUILD
@@ -839,7 +851,7 @@ index a40fe91..08442e6 100644
                      closeAction: { [weak self] in
                          if let self {
 diff --git a/submodules/TelegramUI/Sources/ChatController.swift b/submodules/TelegramUI/Sources/ChatController.swift
-index 51ea8df..f138f25 100644
+index 51ea8df..c9645ab 100644
 --- a/submodules/TelegramUI/Sources/ChatController.swift
 +++ b/submodules/TelegramUI/Sources/ChatController.swift
 @@ -1,5 +1,6 @@
@@ -849,7 +861,17 @@ index 51ea8df..f138f25 100644
  import Postbox
  import SwiftSignalKit
  import Display
-@@ -11263,7 +11264,10 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+@@ -6064,6 +6065,9 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+         controllerInteraction.cancelWalletTransferArrival = { [weak self] id in
+             self?.walletTransferAnimation?.cancelArrival(id)
+         }
++        controllerInteraction.fgramEditMessage = { [weak self] messageId in
++            self?.interfaceInteraction?.setupEditMessage(messageId, { _ in })
++        }
+         
+         self.chatTitleView = ChatNavigationBarTitleView(frame: CGRect())
+         
+@@ -11263,7 +11267,10 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
          guard let contentData = self.contentData else {
              return
          }
