@@ -160,11 +160,15 @@ jobs:
             --notes "Monochrome Fgram build on Telegram-iOS ${{ steps.upstream.outputs.version }} (Full & Lite .ipa)"
 
       - name: Push to personal Pi update server (optional)
-        if: ${{ inputs.publish_to_pi && secrets.FGRAM_SERVER_URL != '' && secrets.FGRAM_UPLOAD_API_KEY != '' }}
+        if: ${{ inputs.publish_to_pi }}
         env:
           FGRAM_SERVER_URL: ${{ secrets.FGRAM_SERVER_URL }}
           FGRAM_UPLOAD_API_KEY: ${{ secrets.FGRAM_UPLOAD_API_KEY }}
         run: |
+          if [ -z "$FGRAM_SERVER_URL" ] || [ -z "$FGRAM_UPLOAD_API_KEY" ]; then
+            echo "FGRAM_SERVER_URL or FGRAM_UPLOAD_API_KEY secret missing; skipping push to Pi."
+            exit 0
+          fi
           python3 fgram/Server/push_release.py \
             --server "$FGRAM_SERVER_URL" \
             --key "$FGRAM_UPLOAD_API_KEY" \
