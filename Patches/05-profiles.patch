@@ -250,7 +250,7 @@ index e0f1b15..6f3e7ea 100644
                  subtitleAttributes = MultiScaleTextState.Attributes(font: Font.regular(17.0), color: .white)
                  smallSubtitleAttributes = MultiScaleTextState.Attributes(font: Font.regular(16.0), color: .white, shadowColor: titleShadowColor)
 diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoProfileItems.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoProfileItems.swift
-index 7dcf0dc..4707ed3 100644
+index 7dcf0dc..aae49fe 100644
 --- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoProfileItems.swift
 +++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoProfileItems.swift
 @@ -17,6 +17,67 @@ import AvatarNode
@@ -305,7 +305,7 @@ index 7dcf0dc..4707ed3 100644
 +        }
 +    }
 +    if !isMyProfile && fgramProfiles.showMutualContactBadge && isMutualContact {
-+        items.append(PeerInfoScreenLabeledValueItem(id: 3903, label: "Контакты", text: "⇄ Взаимный контакт", textColor: .primary, requestLayout: { animated in
++        items.append(PeerInfoScreenLabeledValueItem(id: 3903, label: "Контакты", text: "⇄ Взаимный контакт", textColor: .primary, action: nil, requestLayout: { animated in
 +            interaction.requestLayout(animated)
 +        }))
 +    }
