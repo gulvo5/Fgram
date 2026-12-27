@@ -92,10 +92,11 @@ jobs:
           path: upstream
 
       - name: Restore Bazel disk cache
-        uses: actions/cache@v4
+        id: bazel-restore
+        uses: actions/cache/restore@v4
         with:
           path: ~/telegram-bazel-cache
-          key: bazel-${{ runner.os }}-${{ inputs.configuration }}-${{ steps.upstream.outputs.ref }}-${{ hashFiles('fgram/Fgram/**', 'fgram/Patches/**') }}
+          key: bazel-${{ runner.os }}-${{ inputs.configuration }}-${{ steps.upstream.outputs.ref }}-${{ hashFiles('fgram/Fgram/**', 'fgram/Patches/**', 'fgram/Scripts/**') }}
           restore-keys: |
             bazel-${{ runner.os }}-${{ inputs.configuration }}-${{ steps.upstream.outputs.ref }}-
             bazel-${{ runner.os }}-${{ inputs.configuration }}-
@@ -182,6 +183,49 @@ jobs:
             --configuration="${{ inputs.configuration }}" \
             --buildNumber="${{ inputs.build_number }}" \
             --outputBuildArtifactsPath="$PWD/../artifacts"
+
+      - name: Trim Bazel disk cache under 9 GB
+        if: ${{ !cancelled() }}
+        run: |
+          python3 - << 'EOF'
+          import os
+          from pathlib import Path
+          root = Path.home() / "telegram-bazel-cache"
+          if not root.exists():
+              raise SystemExit(0)
+          files = []
+          total = 0
+          for dp, _, fns in os.walk(root):
+              for fn in fns:
+                  p = Path(dp) / fn
+                  try:
+                      st = p.stat()
+                      total += st.st_size
+                      files.append((st.st_mtime, st.st_size, p))
+                  except OSError:
+                      pass
+          limit = 9000 * 1024 * 1024
+          print(f"Bazel disk cache size: {total / (1024*1024):.1f} MB")
+          if total > limit:
+              files.sort(key=lambda x: x[0])
+              target = 8000 * 1024 * 1024
+              for _, sz, p in files:
+                  if total <= target:
+                      break
+                  try:
+                      p.unlink()
+                      total -= sz
+                  except OSError:
+                      pass
+              print(f"Trimmed Bazel disk cache to {total / (1024*1024):.1f} MB")
+          EOF
+
+      - name: Save Bazel disk cache
+        if: ${{ !cancelled() && steps.bazel-restore.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ~/telegram-bazel-cache
+          key: bazel-${{ runner.os }}-${{ inputs.configuration }}-${{ steps.upstream.outputs.ref }}-${{ hashFiles('fgram/Fgram/**', 'fgram/Patches/**', 'fgram/Scripts/**') }}-${{ github.run_id }}
 
       - name: Package Full & Lite IPA variants
         run: |

@@ -9,6 +9,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from sdk_compat import apply_xcode26_compat
+
 
 def run(cmd: list[str], cwd: Path) -> None:
     print("+", " ".join(cmd))
@@ -36,6 +38,8 @@ def main() -> int:
         patches = sorted(patches_dir.glob("*.patch"))
         for patch in patches:
             run(["git", "apply", "--whitespace=nowarn", str(patch)], cwd=upstream)
+
+    apply_xcode26_compat(upstream)
 
     return 0
 
