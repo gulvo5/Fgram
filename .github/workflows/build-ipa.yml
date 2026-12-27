@@ -30,22 +30,39 @@ on:
         required: true
         default: true
         type: boolean
+      runner:
+        description: GitHub Actions macOS runner image
+        required: true
+        default: macos-latest
+        type: choice
+        options:
+          - macos-latest
+          - macos-26
+          - xcode-27
 
 permissions:
   contents: write
 
 jobs:
   build-ipa:
-    runs-on: xcode-27
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 360
 
     steps:
-      - name: Maximize free disk space & select Xcode 27.1
+      - name: Maximize free disk space & check Xcode
         run: |
           df -h
-          sudo xcode-select -s /Applications/Xcode_27.1.app/Contents/Developer || true
+          if [ -d /Applications/Xcode_27.1.app ]; then
+            sudo xcode-select -s /Applications/Xcode_27.1.app/Contents/Developer || true
+          fi
           xcode-select -p
-          sudo rm -rf /Applications/Xcode_27.0.app /Applications/Xcode_27.2.app /Applications/Xcode_27.3_Release_Candidate.app || true
+          REAL_ACTIVE="$(python3 -c 'import os,subprocess; print(os.path.realpath(subprocess.check_output(["xcode-select","-p"]).decode().strip()).replace("/Contents/Developer",""))')"
+          echo "Active Xcode real path: $REAL_ACTIVE"
+          for app in /Applications/Xcode*.app; do
+            [ -L "$app" ] && continue
+            [ "$app" = "$REAL_ACTIVE" ] && continue
+            sudo rm -rf "$app" || true
+          done
           xcrun simctl delete all || true
           rm -rf "$HOME/Library/Developer/CoreSimulator/Caches" || true
           rm -rf "/Users/runner/hostedtoolcache/Android" "$HOME/Library/Android" || true

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import urllib.request
@@ -84,8 +85,7 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         ipa_file = Path(tmp) / full_asset["name"]
         download_file(full_asset["url"], ipa_file, gh_token)
-        os.execv(
-            sys.executable,
+        subprocess.run(
             [
                 sys.executable,
                 str(BASE_DIR / "push_release.py"),
@@ -104,6 +104,7 @@ def main() -> int:
                 "--changelog",
                 (latest.get("body") or f"Release {tag}")[:500],
             ],
+            check=True,
         )
     return 0
 
