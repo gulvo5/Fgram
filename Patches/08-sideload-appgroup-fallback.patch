@@ -1,0 +1,34 @@
+diff --git a/submodules/TelegramUI/Sources/AppDelegate.swift b/submodules/TelegramUI/Sources/AppDelegate.swift
+index 6444271..2081f37 100644
+--- a/submodules/TelegramUI/Sources/AppDelegate.swift
++++ b/submodules/TelegramUI/Sources/AppDelegate.swift
+@@ -308,7 +308,9 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+         let appGroupName = "group.\(baseAppBundleId)"
+ 
+         let configuration = URLSessionConfiguration.background(withIdentifier: identifier)
+-        configuration.sharedContainerIdentifier = appGroupName
++        if FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupName) != nil {
++            configuration.sharedContainerIdentifier = appGroupName
++        }
+         configuration.isDiscretionary = false
+         let session = URLSession(configuration: configuration, delegate: self, delegateQueue: .main)
+         self.urlSessions.append(session)
+@@ -687,9 +689,15 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+             networkEngineFactory: RustNetworkEngineFactory()
+         )
+         
+-        guard let appGroupUrl = maybeAppGroupUrl else {
+-            self.mainWindow?.presentNative(UIAlertController(title: nil, message: "Error 2", preferredStyle: .alert))
+-            return true
++        let appGroupUrl: URL
++        if let resolvedGroupUrl = maybeAppGroupUrl {
++            appGroupUrl = resolvedGroupUrl
++        } else {
++            let sandboxRoot = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
++                ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
++            let fallbackUrl = sandboxRoot.appendingPathComponent("FgramAppGroupFallback", isDirectory: true)
++            try? FileManager.default.createDirectory(at: fallbackUrl, withIntermediateDirectories: true, attributes: nil)
++            appGroupUrl = fallbackUrl
+         }
+         
+         var isDebugConfiguration = false
