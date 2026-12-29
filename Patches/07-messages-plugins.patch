@@ -11,11 +11,14 @@ index 366b248..076d9e7 100644
          "//submodules/ImageContentAnalysis:ImageContentAnalysis",
          "//submodules/TextSelectionNode:TextSelectionNode",
 diff --git a/submodules/GalleryUI/Sources/Items/ChatImageGalleryItem.swift b/submodules/GalleryUI/Sources/Items/ChatImageGalleryItem.swift
-index fb35fc9..34b2b78 100644
+index fb35fc9..6f50597 100644
 --- a/submodules/GalleryUI/Sources/Items/ChatImageGalleryItem.swift
 +++ b/submodules/GalleryUI/Sources/Items/ChatImageGalleryItem.swift
-@@ -316,7 +316,8 @@ final class ChatImageGalleryItemNode: ZoomableContentGalleryItemNode {
-                 let transition = ContainedViewLayoutTransition.animated(duration: 0.2, curve: .easeInOut)
+@@ -313,10 +313,10 @@ final class ChatImageGalleryItemNode: ZoomableContentGalleryItemNode {
+         
+         self.recognitionOverlayContentNode.action = { [weak self] active in
+             if let strongSelf = self {
+-                let transition = ContainedViewLayoutTransition.animated(duration: 0.2, curve: .easeInOut)
                  if let recognizedContentNode = strongSelf.recognizedContentNode {
                      strongSelf.imageNode.isUserInteractionEnabled = active
 -                    transition.updateAlpha(node: recognizedContentNode, alpha: active ? 1.0 : 0.0)
@@ -24,7 +27,7 @@ index fb35fc9..34b2b78 100644
                      if active {
                          strongSelf.updateControlsVisibility(false)
                      } else {
-@@ -441,7 +442,8 @@ final class ChatImageGalleryItemNode: ZoomableContentGalleryItemNode {
+@@ -441,7 +441,8 @@ final class ChatImageGalleryItemNode: ZoomableContentGalleryItemNode {
                          }
                          strongSelf.footerContentNode.openActionOptions?(.url(url: payload, concealed: true, forceExternal: false, dismiss: true), message)
                      }
@@ -34,7 +37,7 @@ index fb35fc9..34b2b78 100644
                      recognizedContentNode.frame = CGRect(origin: CGPoint(), size: size)
                      recognizedContentNode.update(size: strongSelf.imageNode.bounds.size, transition: .immediate)
                      strongSelf.imageNode.addSubnode(recognizedContentNode)
-@@ -1562,6 +1564,7 @@ private class RecognizedContentContainer: ASDisplayNode {
+@@ -1562,6 +1563,7 @@ private class RecognizedContentContainer: ASDisplayNode {
          self.recognitions = recognitions
          
          self.maskNode = ASImageNode()
@@ -42,7 +45,7 @@ index fb35fc9..34b2b78 100644
          self.maskNode.image = generateMaskImage(size: size, recognitions: recognitions)
                  
          super.init()
-@@ -1576,6 +1579,15 @@ private class RecognizedContentContainer: ASDisplayNode {
+@@ -1576,6 +1578,15 @@ private class RecognizedContentContainer: ASDisplayNode {
          self.addSubnode(selectionNode)
      }
      
