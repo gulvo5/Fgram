@@ -16,13 +16,6 @@ struct PiLatestRelease: Decodable {
     let variants: [String: PiVariantInfo]?
 }
 
-struct PiSourcesStatus: Decodable {
-    let synced: Bool?
-    let commitSha: String?
-    let updatedAt: String?
-    let message: String?
-}
-
 struct PiPluginItem: Decodable, Identifiable {
     let id: String
     let name: String
@@ -33,6 +26,14 @@ struct PiPluginItem: Decodable, Identifiable {
 
 struct PiCatalogResponse: Decodable {
     let plugins: [PiPluginItem]
+}
+
+struct GitHubReleaseInfo {
+    let tag: String
+    let fullURL: URL?
+    let fullSize: Int64
+    let liteURL: URL?
+    let liteSize: Int64
 }
 
 final class PiDownloadDelegate: NSObject, URLSessionDownloadDelegate {
@@ -52,7 +53,7 @@ final class PiDownloadDelegate: NSObject, URLSessionDownloadDelegate {
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
         do {
             if let http = downloadTask.response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                throw NSError(domain: "FgramPatcher", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "HTTP \(http.statusCode) от Raspberry Pi"])
+                throw NSError(domain: "FgramPatcher", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "HTTP \(http.statusCode) от сервера"])
             }
             if FileManager.default.fileExists(atPath: destinationURL.path) {
                 try FileManager.default.removeItem(at: destinationURL)
@@ -72,11 +73,13 @@ final class PiDownloadDelegate: NSObject, URLSessionDownloadDelegate {
 }
 
 enum PiApiClient {
+    static let githubRepo = "gulvo5/Fgram"
+
     static func fetchLatestRelease(serverURL: String, apiKey: String) async throws -> PiLatestRelease {
         guard let url = URL(string: "\(cleanBase(serverURL))/api/v1/releases/latest") else {
             throw URLError(.badURL)
         }
-        var req = URLRequest(url: url, timeoutInterval: 10)
+        var req = URLRequest(url: url, timeoutInterval: 6)
         req.setValue(apiKey, forHTTPHeaderField: "X-API-Key")
         let (data, resp) = try await URLSession.shared.data(for: req)
         guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
@@ -86,21 +89,74 @@ enum PiApiClient {
         return try JSONDecoder().decode(PiLatestRelease.self, from: data)
     }
 
-    static func fetchPlugins(serverURL: String, apiKey: String) async -> [PiPluginItem] {
-        guard let url = URL(string: "\(cleanBase(serverURL))/api/v1/plugins/catalog") else { return [] }
-        var req = URLRequest(url: url, timeoutInterval: 8)
-        req.setValue(apiKey, forHTTPHeaderField: "X-API-Key")
-        guard let (data, resp) = try? await URLSession.shared.data(for: req),
-              let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
-              let parsed = try? JSONDecoder().decode(PiCatalogResponse.self, from: data) else {
-            return []
+    static func fetchGitHubLatestRelease() async throws -> GitHubReleaseInfo {
+        guard let url = URL(string: "https://api.github.com/repos/\(githubRepo)/releases/latest") else {
+            throw URLError(.badURL)
         }
-        return parsed.plugins
+        var req = URLRequest(url: url, timeoutInterval: 15)
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw NSError(domain: "GitHubApi", code: 1, userInfo: [NSLocalizedDescriptionKey: "Не удалось получить релиз GitHub"])
+        }
+        let tag = (json["tag_name"] as? String) ?? "v13.5"
+        let assets = (json["assets"] as? [[String: Any]]) ?? []
+        var fullURL: URL?
+        var fullSize: Int64 = 0
+        var liteURL: URL?
+        var liteSize: Int64 = 0
+        for asset in assets {
+            let name = (asset["name"] as? String ?? "").lowercased()
+            let dl = (asset["browser_download_url"] as? String).flatMap(URL.init(string:))
+            let sz = (asset["size"] as? NSNumber)?.int64Value ?? 0
+            if name.hasSuffix("-full.ipa") || name == "fgram.ipa" {
+                fullURL = dl
+                fullSize = sz
+            } else if name.hasSuffix("-lite.ipa") {
+                liteURL = dl
+                liteSize = sz
+            }
+        }
+        return GitHubReleaseInfo(tag: tag, fullURL: fullURL, fullSize: fullSize, liteURL: liteURL, liteSize: liteSize)
+    }
+
+    static func fetchPlugins(serverURL: String, apiKey: String) async -> [PiPluginItem] {
+        if let url = URL(string: "\(cleanBase(serverURL))/api/v1/plugins/catalog") {
+            var req = URLRequest(url: url, timeoutInterval: 5)
+            req.setValue(apiKey, forHTTPHeaderField: "X-API-Key")
+            if let (data, resp) = try? await URLSession.shared.data(for: req),
+               let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+               let parsed = try? JSONDecoder().decode(PiCatalogResponse.self, from: data) {
+                return parsed.plugins
+            }
+        }
+        if let rawURL = URL(string: "https://raw.githubusercontent.com/\(githubRepo)/main/Catalog/catalog.json"),
+           let (data, _) = try? await URLSession.shared.data(from: rawURL),
+           let parsed = try? JSONDecoder().decode(PiCatalogResponse.self, from: data) {
+            return parsed.plugins
+        }
+        return []
+    }
+
+    static func fetchPluginSource(file: String, serverURL: String, apiKey: String) async -> Data? {
+        if let url = URL(string: "\(cleanBase(serverURL))/api/v1/plugins/file/\(file)") {
+            var req = URLRequest(url: url, timeoutInterval: 6)
+            req.setValue(apiKey, forHTTPHeaderField: "X-API-Key")
+            if let (data, resp) = try? await URLSession.shared.data(for: req),
+               let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) {
+                return data
+            }
+        }
+        if let rawURL = URL(string: "https://raw.githubusercontent.com/\(githubRepo)/main/Catalog/plugins/\(file)"),
+           let (data, _) = try? await URLSession.shared.data(from: rawURL) {
+            return data
+        }
+        return nil
     }
 
     static func syncPiFromGitHub(serverURL: String, apiKey: String) async throws -> String {
         let base = cleanBase(serverURL)
-        // Sync both latest compiled base IPA and repo sources snapshot on Raspberry Pi
         if let srcURL = URL(string: "\(base)/api/v1/sources/sync") {
             var srcReq = URLRequest(url: srcURL, timeoutInterval: 45)
             srcReq.httpMethod = "POST"
@@ -121,6 +177,21 @@ enum PiApiClient {
             return st
         }
         return "ok"
+    }
+
+    static func downloadURLToFile(url: URL, outputURL: URL, onProgress: @escaping @MainActor (Double) -> Void) async throws -> URL {
+        let req = URLRequest(url: url, timeoutInterval: 600)
+        return try await withCheckedThrowingContinuation { continuation in
+            let delegate = PiDownloadDelegate(destinationURL: outputURL)
+            delegate.onProgress = { fraction in
+                Task { @MainActor in onProgress(fraction) }
+            }
+            delegate.onComplete = { result in
+                continuation.resume(with: result)
+            }
+            let session = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)
+            session.downloadTask(with: req).resume()
+        }
     }
 
     static func buildCustomIpaOnPi(
@@ -171,8 +242,7 @@ enum PiApiClient {
                 continuation.resume(with: result)
             }
             let session = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)
-            let task = session.downloadTask(with: req)
-            task.resume()
+            session.downloadTask(with: req).resume()
         }
     }
 

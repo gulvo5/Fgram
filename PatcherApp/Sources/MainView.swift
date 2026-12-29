@@ -7,7 +7,7 @@ final class PatcherViewModel: ObservableObject {
     @Published var serverURL: String = UserDefaults.standard.string(forKey: "fg_server_url") ?? "http://192.168.1.159:8890"
     @Published var apiKey: String = UserDefaults.standard.string(forKey: "fg_api_key") ?? "fg_cli_rlST4Ydc2lBae1GtrQ1OmY7lXwcgqkcC"
 
-    @Published var sourceMode: String = "pi" // "pi" | "local"
+    @Published var sourceMode: String = "pi" // "pi" | "cloud" | "local"
     @Published var selectedProfile: String = "lite" // "full" | "lite"
     @Published var displayName: String = "Fgram"
     @Published var bundleId: String = ""
@@ -20,6 +20,7 @@ final class PatcherViewModel: ObservableObject {
     @Published var hideOnline: Bool = false
 
     @Published var latestRelease: PiLatestRelease?
+    @Published var githubRelease: GitHubReleaseInfo?
     @Published var plugins: [PiPluginItem] = []
     @Published var selectedPluginIds: Set<String> = []
     @Published var localIpaURL: URL?
@@ -41,8 +42,9 @@ final class PatcherViewModel: ObservableObject {
 
     func refreshAll() async {
         saveServerConfig()
-        statusLine = "Проверка Raspberry Pi..."
+        statusLine = "Проверка Raspberry Pi и облака..."
         errorMessage = nil
+
         do {
             let rel = try await PiApiClient.fetchLatestRelease(serverURL: serverURL, apiKey: apiKey)
             latestRelease = rel
@@ -51,24 +53,65 @@ final class PatcherViewModel: ObservableObject {
             statusLine = "Pi онлайн · v\(rel.version) · свободно \(free)"
         } catch {
             latestRelease = nil
-            statusLine = "Нет связи с Raspberry Pi"
-            errorMessage = error.localizedDescription
+            // If home Pi is unreachable (cellular/VPN or local network off), load GitHub cloud release automatically
+            if let gh = try? await PiApiClient.fetchGitHubLatestRelease() {
+                githubRelease = gh
+                plugins = await PiApiClient.fetchPlugins(serverURL: serverURL, apiKey: apiKey)
+                if sourceMode == "pi" {
+                    sourceMode = "cloud"
+                }
+                statusLine = "Pi недоступен · Облако \(gh.tag)"
+            } else {
+                statusLine = "Pi недоступен · проверьте Wi-Fi и Локальную сеть"
+                errorMessage = "Нет доступа к \(serverURL) (проверьте Wi-Fi, VPN и Настройки -> Fgram Patcher -> Локальная сеть)."
+            }
         }
     }
 
     func syncPiNow() async {
         isBusy = true
-        statusLine = "Синхронизация исходников и релиза на Pi..."
+        statusLine = "Синхронизация исходников и релиза..."
         errorMessage = nil
         defer { isBusy = false }
         do {
             let st = try await PiApiClient.syncPiFromGitHub(serverURL: serverURL, apiKey: apiKey)
-            statusLine = "Синк завершён: \(st)"
+            statusLine = "Синк Pi завершён: \(st)"
+            sourceMode = "pi"
             await refreshAll()
         } catch {
-            errorMessage = error.localizedDescription
-            statusLine = "Ошибка синка"
+            await refreshAll()
+            if githubRelease != nil {
+                errorMessage = "Pi офлайн — переключено на сборку из облака GitHub."
+            } else {
+                errorMessage = error.localizedDescription
+            }
         }
+    }
+
+    private func buildDefaultsData() -> Data? {
+        let obj: [String: Any] = [
+            "seedVersion": UUID().uuidString.prefix(8).description,
+            "themeStyle": themeStyle,
+            "cancelSendDelayEnabled": cancelSend,
+            "hideStoriesBar": hideStories,
+            "showDeletedMessages": showDeleted,
+            "hideOnlineStatus": hideOnline,
+            "serverApiKey": apiKey,
+            "enabledPluginIds": Array(selectedPluginIds),
+        ]
+        return try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted])
+    }
+
+    private func downloadSelectedPlugins() async -> [(filename: String, data: Data)] {
+        var list: [(filename: String, data: Data)] = []
+        for pid in selectedPluginIds {
+            guard let item = plugins.first(where: { $0.id == pid }),
+                  let data = await PiApiClient.fetchPluginSource(file: item.file, serverURL: serverURL, apiKey: apiKey) else {
+                continue
+            }
+            list.append((filename: item.file, data: data))
+        }
+        return list
     }
 
     func buildIpa() async {
@@ -80,50 +123,14 @@ final class PatcherViewModel: ObservableObject {
         defer { isBusy = false }
 
         let safeName = displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Fgram" : displayName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let ver = latestRelease?.version ?? "13.5"
+        let ver = latestRelease?.version ?? githubRelease?.tag.replacingOccurrences(of: "v", with: "") ?? "13.5"
         let suffix = selectedProfile == "full" ? "Full" : "Lite"
         let docsDir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory
         let outURL = docsDir.appendingPathComponent("\(safeName)-\(ver)-\(suffix).ipa")
 
         do {
-            if sourceMode == "local" {
-                guard let localIpaURL else {
-                    errorMessage = "Выберите локальный .ipa файл"
-                    return
-                }
-                statusLine = "Патчинг локального IPA..."
-                let granted = localIpaURL.startAccessingSecurityScopedResource()
-                defer { if granted { localIpaURL.stopAccessingSecurityScopedResource() } }
-
-                let defaultsObj: [String: Any] = [
-                    "seedVersion": UUID().uuidString.prefix(8).description,
-                    "themeStyle": themeStyle,
-                    "cancelSendDelayEnabled": cancelSend,
-                    "hideStoriesBar": hideStories,
-                    "showDeletedMessages": showDeleted,
-                    "hideOnlineStatus": hideOnline,
-                    "serverApiKey": apiKey,
-                ]
-                let defaultsData = try? JSONSerialization.data(withJSONObject: defaultsObj, options: [.prettyPrinted])
-                let options = LocalIpaPatcher.PatchOptions(
-                    profile: selectedProfile,
-                    displayName: safeName,
-                    bundleId: bundleId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : bundleId.trimmingCharacters(in: .whitespacesAndNewlines),
-                    defaultsJSON: defaultsData,
-                    plugins: []
-                )
-                let summary = try await Task.detached(priority: .userInitiated) {
-                    try LocalIpaPatcher.patch(sourceURL: localIpaURL, outputURL: outURL, options: options) { pct, msg in
-                        Task { @MainActor in
-                            self.progress = pct
-                            self.statusLine = msg
-                        }
-                    }
-                }.value
-                builtIpaURL = summary.outputURL
-                statusLine = String(format: "Готово: %.1f МБ", Double(summary.sizeBytes) / (1024 * 1024))
-            } else {
-                statusLine = "Сборка \(suffix) IPA на Raspberry Pi и загрузка..."
+            if sourceMode == "pi" {
+                statusLine = "Сборка \(suffix) IPA на Raspberry Pi..."
                 let downloaded = try await PiApiClient.buildCustomIpaOnPi(
                     serverURL: serverURL,
                     apiKey: apiKey,
@@ -140,12 +147,71 @@ final class PatcherViewModel: ObservableObject {
                     outputURL: outURL
                 ) { pct in
                     self.progress = pct
-                    self.statusLine = String(format: "Загрузка собранного IPA: %.0f%%", pct * 100)
+                    self.statusLine = String(format: "Загрузка IPA: %.0f%%", pct * 100)
                 }
                 builtIpaURL = downloaded
                 progress = 1.0
                 let size = (try? FileManager.default.attributesOfItem(atPath: downloaded.path)[.size] as? NSNumber)?.int64Value ?? 0
                 statusLine = String(format: "Готово: %@ (%.1f МБ)", downloaded.lastPathComponent, Double(size) / (1024 * 1024))
+            } else if sourceMode == "cloud" {
+                let gh = try await PiApiClient.fetchGitHubLatestRelease()
+                githubRelease = gh
+                guard let dlURL = (selectedProfile == "full" ? gh.fullURL : gh.liteURL) ?? gh.fullURL ?? gh.liteURL else {
+                    throw NSError(domain: "FgramPatcher", code: 404, userInfo: [NSLocalizedDescriptionKey: "IPA не найден в релизе GitHub"])
+                }
+                let baseTmp = FileManager.default.temporaryDirectory.appendingPathComponent("base-\(suffix).ipa")
+                statusLine = "Скачивание базы из облака..."
+                _ = try await PiApiClient.downloadURLToFile(url: dlURL, outputURL: baseTmp) { pct in
+                    self.progress = pct * 0.65
+                    self.statusLine = String(format: "Загрузка базы: %.0f%%", pct * 100)
+                }
+                let bundled = await downloadSelectedPlugins()
+                let options = LocalIpaPatcher.PatchOptions(
+                    profile: selectedProfile,
+                    displayName: safeName,
+                    bundleId: bundleId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : bundleId.trimmingCharacters(in: .whitespacesAndNewlines),
+                    defaultsJSON: buildDefaultsData(),
+                    plugins: bundled
+                )
+                statusLine = "Патчинг IPA на iPhone..."
+                let summary = try await Task.detached(priority: .userInitiated) {
+                    try LocalIpaPatcher.patch(sourceURL: baseTmp, outputURL: outURL, options: options) { pct, msg in
+                        Task { @MainActor in
+                            self.progress = 0.65 + pct * 0.35
+                            self.statusLine = msg
+                        }
+                    }
+                }.value
+                try? FileManager.default.removeItem(at: baseTmp)
+                builtIpaURL = summary.outputURL
+                progress = 1.0
+                statusLine = String(format: "Готово: %@ (%.1f МБ)", outURL.lastPathComponent, Double(summary.sizeBytes) / (1024 * 1024))
+            } else {
+                guard let localIpaURL else {
+                    errorMessage = "Выберите локальный .ipa файл"
+                    return
+                }
+                statusLine = "Патчинг локального IPA..."
+                let granted = localIpaURL.startAccessingSecurityScopedResource()
+                defer { if granted { localIpaURL.stopAccessingSecurityScopedResource() } }
+                let bundled = await downloadSelectedPlugins()
+                let options = LocalIpaPatcher.PatchOptions(
+                    profile: selectedProfile,
+                    displayName: safeName,
+                    bundleId: bundleId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : bundleId.trimmingCharacters(in: .whitespacesAndNewlines),
+                    defaultsJSON: buildDefaultsData(),
+                    plugins: bundled
+                )
+                let summary = try await Task.detached(priority: .userInitiated) {
+                    try LocalIpaPatcher.patch(sourceURL: localIpaURL, outputURL: outURL, options: options) { pct, msg in
+                        Task { @MainActor in
+                            self.progress = pct
+                            self.statusLine = msg
+                        }
+                    }
+                }.value
+                builtIpaURL = summary.outputURL
+                statusLine = String(format: "Готово: %@ (%.1f МБ)", outURL.lastPathComponent, Double(summary.sizeBytes) / (1024 * 1024))
             }
         } catch {
             errorMessage = error.localizedDescription
@@ -186,24 +252,26 @@ struct MainView: View {
     private let cardHighlight = Color(red: 100/255, green: 100/255, blue: 103/255)
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 14) {
-                headerBar
-                profileBento
-                customizationCard
-                if !vm.plugins.isEmpty && vm.sourceMode == "pi" {
-                    pluginsCard
+        ZStack {
+            greyBg.ignoresSafeArea()
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 14) {
+                    headerBar
+                    profileBento
+                    customizationCard
+                    if !vm.plugins.isEmpty {
+                        pluginsCard
+                    }
+                    buildActionCard
+                    if showServerConfig {
+                        serverCard
+                    }
                 }
-                buildActionCard
-                if showServerConfig {
-                    serverCard
-                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 34)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 10)
-            .padding(.bottom, 34)
         }
-        .background(greyBg.ignoresSafeArea())
         .fileImporter(
             isPresented: $showFileImporter,
             allowedContentTypes: [UTType(filenameExtension: "ipa") ?? .data]
@@ -221,43 +289,44 @@ struct MainView: View {
     }
 
     private var headerBar: some View {
-        VStack(spacing: 10) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Fgram Patcher")
-                        .font(.system(size: 24, weight: .bold))
-                        .foregroundColor(.white)
-                    Text(vm.statusLine)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundColor(.white.opacity(0.85))
-                }
-                Spacer()
-                Button {
-                    Task { await vm.syncPiNow() }
-                } label: {
-                    Image(systemName: "arrow.triangle.2.circlepath")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(.black)
-                        .frame(width: 36, height: 36)
-                        .background(Color.white)
-                        .clipShape(Circle())
-                }
-                Button {
-                    withAnimation(.easeInOut(duration: 0.2)) { showServerConfig.toggle() }
-                } label: {
-                    Image(systemName: "server.rack")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(.white)
-                        .frame(width: 36, height: 36)
-                        .background(cardBg)
-                        .clipShape(Circle())
-                }
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Fgram Patcher")
+                    .font(.system(size: 24, weight: .bold))
+                    .foregroundColor(.white)
+                Text(vm.statusLine)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(.white.opacity(0.88))
+                    .lineLimit(2)
+            }
+            Spacer()
+            Button {
+                Task { await vm.syncPiNow() }
+            } label: {
+                Image(systemName: "arrow.triangle.2.circlepath")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.black)
+                    .frame(width: 36, height: 36)
+                    .background(Color.white)
+                    .clipShape(Circle())
+            }
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) { showServerConfig.toggle() }
+            } label: {
+                Image(systemName: "server.rack")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.white)
+                    .frame(width: 36, height: 36)
+                    .background(cardBg)
+                    .clipShape(Circle())
             }
         }
     }
 
     private var profileBento: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let fullSz = vm.latestRelease?.variants?["full"]?.sizeBytes ?? vm.githubRelease?.fullSize
+        let liteSz = vm.latestRelease?.variants?["lite"]?.sizeBytes ?? vm.githubRelease?.liteSize
+        return VStack(alignment: .leading, spacing: 8) {
             Text("Профиль сборки IPA")
                 .font(.system(size: 14, weight: .bold))
                 .foregroundColor(.white)
@@ -266,13 +335,13 @@ struct MainView: View {
                     id: "full",
                     title: "Full (с виджетами)",
                     sub: "ESign · Feather · GBox · Scarlet",
-                    size: vm.latestRelease?.variants?["full"]?.sizeBytes
+                    size: fullSz
                 )
                 profileTile(
                     id: "lite",
                     title: "Lite (без виджетов)",
                     sub: "AltStore · SideStore · Sideloadly",
-                    size: vm.latestRelease?.variants?["lite"]?.sizeBytes
+                    size: liteSz
                 )
             }
         }
@@ -280,7 +349,7 @@ struct MainView: View {
 
     private func profileTile(id: String, title: String, sub: String, size: Int64?) -> some View {
         let active = vm.selectedProfile == id
-        let sizeText = size.map { String(format: "%.1f МБ", Double($0) / (1024 * 1024)) } ?? "—"
+        let sizeText = (size ?? 0) > 0 ? String(format: "%.1f МБ", Double(size ?? 0) / (1024 * 1024)) : "—"
         return Button {
             vm.selectedProfile = id
         } label: {
@@ -313,8 +382,9 @@ struct MainView: View {
     private var customizationCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             Picker("Источник", selection: $vm.sourceMode) {
-                Text("Сборка с Raspberry Pi").tag("pi")
-                Text("Локальный файл IPA").tag("local")
+                Text("Pi Сервер").tag("pi")
+                Text("GitHub").tag("cloud")
+                Text("Файл IPA").tag("local")
             }
             .pickerStyle(.segmented)
 
@@ -357,36 +427,34 @@ struct MainView: View {
                 }
             }
 
-            if vm.sourceMode == "pi" {
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Тема по умолчанию").font(.system(size: 12, weight: .semibold)).foregroundColor(.white.opacity(0.85))
-                        Picker("", selection: $vm.themeStyle) {
-                            Text("Серый #969696").tag("monochromeSystem")
-                            Text("Светлая").tag("monochromeLight")
-                            Text("AMOLED").tag("monochromeAmoled")
-                        }
-                        .tint(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(4)
-                        .background(cardHighlight)
-                        .cornerRadius(12)
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Тема").font(.system(size: 12, weight: .semibold)).foregroundColor(.white.opacity(0.85))
+                    Picker("", selection: $vm.themeStyle) {
+                        Text("Серый").tag("monochromeSystem")
+                        Text("Светлая").tag("monochromeLight")
+                        Text("AMOLED").tag("monochromeAmoled")
                     }
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Иконка").font(.system(size: 12, weight: .semibold)).foregroundColor(.white.opacity(0.85))
-                        Picker("", selection: $vm.iconPreset) {
-                            Text("Black").tag("default")
-                            Text("White").tag("white")
-                            Text("Chrome").tag("chrome")
-                            Text("Obsidian").tag("obsidian")
-                            Text("Ice").tag("ice")
-                        }
-                        .tint(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(4)
-                        .background(cardHighlight)
-                        .cornerRadius(12)
+                    .tint(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(4)
+                    .background(cardHighlight)
+                    .cornerRadius(12)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Иконка").font(.system(size: 12, weight: .semibold)).foregroundColor(.white.opacity(0.85))
+                    Picker("", selection: $vm.iconPreset) {
+                        Text("Black").tag("default")
+                        Text("White").tag("white")
+                        Text("Chrome").tag("chrome")
+                        Text("Obsidian").tag("obsidian")
+                        Text("Ice").tag("ice")
                     }
+                    .tint(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(4)
+                    .background(cardHighlight)
+                    .cornerRadius(12)
                 }
             }
 
