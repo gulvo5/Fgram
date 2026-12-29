@@ -234,7 +234,7 @@ index 1dba02a..66e4af9 100644
              self.defaultPartSize = 256 * 1024
              self.bigTotalParts = nil
 diff --git a/submodules/TelegramCore/Sources/State/HistoryViewStateValidation.swift b/submodules/TelegramCore/Sources/State/HistoryViewStateValidation.swift
-index 436b47d..e00e703 100644
+index 436b47d..6b460a4 100644
 --- a/submodules/TelegramCore/Sources/State/HistoryViewStateValidation.swift
 +++ b/submodules/TelegramCore/Sources/State/HistoryViewStateValidation.swift
 @@ -1045,8 +1045,14 @@ private func validateBatch(postbox: Postbox, network: Network, transaction: Tran
@@ -263,7 +263,7 @@ index 436b47d..e00e703 100644
 -                            _internal_deleteMessages(transaction: transaction, mediaBox: postbox.mediaBox, ids: [id])
 -                            Logger.shared.log("HistoryValidation", "deleting thread message \(id) in \(id.peerId)")
 -                        }
-+                    let (deleteIds, preserveIds) = fgramPartitionDeletedMessageIds(transaction: transaction, ids: removedMessageIds.filter { !validMessageIds.contains($0) })
++                    let (deleteIds, preserveIds) = fgramPartitionDeletedMessageIds(transaction: transaction, ids: Array(removedMessageIds.filter { !validMessageIds.contains($0) }))
 +                    if !preserveIds.isEmpty {
 +                        fgramMarkMessagesAsDeleted(transaction: transaction, ids: preserveIds)
 +                    }
@@ -278,7 +278,7 @@ index 436b47d..e00e703 100644
                  }
              }
 -            for id in box.absent where !box.answerIds.contains(id) && transaction.messageExists(id: id) {
-+            let absentIds = box.absent.filter { !box.answerIds.contains($0) && transaction.messageExists(id: $0) }
++            let absentIds = Array(box.absent.filter { !box.answerIds.contains($0) && transaction.messageExists(id: $0) })
 +            let (deleteAbsentIds, preserveAbsentIds) = fgramPartitionDeletedMessageIds(transaction: transaction, ids: absentIds)
 +            if !preserveAbsentIds.isEmpty {
 +                fgramMarkMessagesAsDeleted(transaction: transaction, ids: preserveAbsentIds)
