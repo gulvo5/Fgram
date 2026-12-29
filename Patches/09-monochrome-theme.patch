@@ -72,7 +72,7 @@ index 4fc45ac..c41e3a2 100644
      }
      
 diff --git a/submodules/TelegramPresentationData/Sources/DefaultDayPresentationTheme.swift b/submodules/TelegramPresentationData/Sources/DefaultDayPresentationTheme.swift
-index 6723524..b48a8d2 100644
+index 6723524..d84ce8f 100644
 --- a/submodules/TelegramPresentationData/Sources/DefaultDayPresentationTheme.swift
 +++ b/submodules/TelegramPresentationData/Sources/DefaultDayPresentationTheme.swift
 @@ -53,7 +53,7 @@ public func dateFillNeedsBlur(theme: PresentationTheme, wallpaper: TelegramWallp
@@ -130,7 +130,7 @@ index 6723524..b48a8d2 100644
          )
          actionSheet = actionSheet.withUpdated(
              standardActionTextColor: accentColor,
-@@ -396,185 +404,185 @@ public func makeDefaultDayPresentationTheme(extendingThemeReference: Presentatio
+@@ -396,206 +404,199 @@ public func makeDefaultDayPresentationTheme(extendingThemeReference: Presentatio
      }
      
      let intro = PresentationThemeIntro(
@@ -440,8 +440,14 @@ index 6723524..b48a8d2 100644
 +        storySeenColors: PresentationThemeGradientColors(topColor: UIColor(rgb: 0x707072), bottomColor: UIColor(rgb: 0x707072))
      )
      
-     let bubbleStrokeColor: UIColor
-@@ -588,14 +596,14 @@ public func makeDefaultDayPresentationTheme(extendingThemeReference: Presentatio
+-    let bubbleStrokeColor: UIColor
+-    if day {
+-        bubbleStrokeColor = serviceBackgroundColor.withMultiplied(hue: 0.999, saturation: 1.667, brightness: 1.1).withAlphaComponent(0.2)
+-    } else {
+-        bubbleStrokeColor = UIColor(white: 0.0, alpha: 0.2)
+-    }
+-
+     let message = PresentationThemeChatMessage(
          incoming: PresentationThemePartedColors(
              bubble: PresentationThemeBubbleColor(
                  withWallpaper: PresentationThemeBubbleColorComponents(
@@ -461,7 +467,7 @@ index 6723524..b48a8d2 100644
                      reactionStarsInactiveBackground: UIColor(rgb: 0xFEF1D4, alpha: 1.0),
                      reactionStarsInactiveForeground: UIColor(rgb: 0xD3720A),
                      reactionStarsActiveBackground: UIColor(rgb: 0xFFBC2E, alpha: 1.0),
-@@ -604,14 +612,14 @@ public func makeDefaultDayPresentationTheme(extendingThemeReference: Presentatio
+@@ -604,14 +605,14 @@ public func makeDefaultDayPresentationTheme(extendingThemeReference: Presentatio
                      reactionActiveMediaPlaceholder: UIColor(rgb: 0xffffff, alpha: 0.2)
                  ),
                  withoutWallpaper: PresentationThemeBubbleColorComponents(
@@ -481,7 +487,7 @@ index 6723524..b48a8d2 100644
                      reactionStarsInactiveBackground: UIColor(rgb: 0xFEF1D4, alpha: 1.0),
                      reactionStarsInactiveForeground: UIColor(rgb: 0xD3720A),
                      reactionStarsActiveBackground: UIColor(rgb: 0xFFBC2E, alpha: 1.0),
-@@ -620,37 +628,37 @@ public func makeDefaultDayPresentationTheme(extendingThemeReference: Presentatio
+@@ -620,37 +621,37 @@ public func makeDefaultDayPresentationTheme(extendingThemeReference: Presentatio
                      reactionActiveMediaPlaceholder: UIColor(rgb: 0xffffff, alpha: 0.2)
                  )
              ),
@@ -542,7 +548,7 @@ index 6723524..b48a8d2 100644
                      reactionStarsInactiveBackground: UIColor(rgb: 0xFEF1D4, alpha: 1.0),
                      reactionStarsInactiveForeground: UIColor(rgb: 0xD3720A),
                      reactionStarsActiveBackground: UIColor(rgb: 0xFFBC2E, alpha: 1.0),
-@@ -659,14 +667,14 @@ public func makeDefaultDayPresentationTheme(extendingThemeReference: Presentatio
+@@ -659,14 +660,14 @@ public func makeDefaultDayPresentationTheme(extendingThemeReference: Presentatio
                      reactionActiveMediaPlaceholder: UIColor(rgb: 0xffffff, alpha: 0.2)
                  ),
                  withoutWallpaper: PresentationThemeBubbleColorComponents(
@@ -564,7 +570,7 @@ index 6723524..b48a8d2 100644
                      reactionStarsInactiveBackground: UIColor(rgb: 0xFEF1D4, alpha: 1.0),
                      reactionStarsInactiveForeground: UIColor(rgb: 0xD3720A),
                      reactionStarsActiveBackground: UIColor(rgb: 0xFFBC2E, alpha: 1.0),
-@@ -675,39 +683,39 @@ public func makeDefaultDayPresentationTheme(extendingThemeReference: Presentatio
+@@ -675,39 +676,39 @@ public func makeDefaultDayPresentationTheme(extendingThemeReference: Presentatio
                      reactionActiveMediaPlaceholder: UIColor(rgb: 0xffffff, alpha: 0.2)
                  )
              ),
@@ -631,7 +637,7 @@ index 6723524..b48a8d2 100644
                  reactionStarsInactiveBackground: UIColor(rgb: 0xFEF1D4, alpha: 1.0),
                  reactionStarsInactiveForeground: UIColor(rgb: 0xD3720A),
                  reactionStarsActiveBackground: UIColor(rgb: 0xFFBC2E, alpha: 1.0),
-@@ -716,14 +724,14 @@ public func makeDefaultDayPresentationTheme(extendingThemeReference: Presentatio
+@@ -716,14 +717,14 @@ public func makeDefaultDayPresentationTheme(extendingThemeReference: Presentatio
                  reactionActiveMediaPlaceholder: UIColor(rgb: 0xffffff, alpha: 0.2)
              ),
              withoutWallpaper: PresentationThemeBubbleColorComponents(
@@ -652,7 +658,7 @@ index 6723524..b48a8d2 100644
                  reactionStarsInactiveBackground: UIColor(rgb: 0xFEF1D4, alpha: 1.0),
                  reactionStarsInactiveForeground: UIColor(rgb: 0xD3720A),
                  reactionStarsActiveBackground: UIColor(rgb: 0xFFBC2E, alpha: 1.0),
-@@ -732,34 +740,34 @@ public func makeDefaultDayPresentationTheme(extendingThemeReference: Presentatio
+@@ -732,34 +733,34 @@ public func makeDefaultDayPresentationTheme(extendingThemeReference: Presentatio
                  reactionActiveMediaPlaceholder: UIColor(rgb: 0xffffff, alpha: 0.2)
              )
          ),
@@ -703,7 +709,7 @@ index 6723524..b48a8d2 100644
                      reactionStarsInactiveBackground: UIColor(rgb: 0xFEF1D4, alpha: 1.0),
                      reactionStarsInactiveForeground: UIColor(rgb: 0xD3720A),
                      reactionStarsActiveBackground: UIColor(rgb: 0xFFBC2E, alpha: 1.0),
-@@ -768,14 +776,14 @@ public func makeDefaultDayPresentationTheme(extendingThemeReference: Presentatio
+@@ -768,14 +769,14 @@ public func makeDefaultDayPresentationTheme(extendingThemeReference: Presentatio
                      reactionActiveMediaPlaceholder: UIColor(rgb: 0xffffff, alpha: 0.2)
                  ),
                  withoutWallpaper: PresentationThemeBubbleColorComponents(
@@ -723,7 +729,7 @@ index 6723524..b48a8d2 100644
                      reactionStarsInactiveBackground: UIColor(rgb: 0xFEF1D4, alpha: 1.0),
                      reactionStarsInactiveForeground: UIColor(rgb: 0xD3720A),
                      reactionStarsActiveBackground: UIColor(rgb: 0xFFBC2E, alpha: 1.0),
-@@ -784,40 +792,40 @@ public func makeDefaultDayPresentationTheme(extendingThemeReference: Presentatio
+@@ -784,40 +785,40 @@ public func makeDefaultDayPresentationTheme(extendingThemeReference: Presentatio
                      reactionActiveMediaPlaceholder: UIColor(rgb: 0xffffff, alpha: 0.2)
                  )
              ),
@@ -784,7 +790,7 @@ index 6723524..b48a8d2 100644
                      reactionStarsInactiveBackground: UIColor(rgb: 0xFEF1D4, alpha: 1.0),
                      reactionStarsInactiveForeground: UIColor(rgb: 0xD3720A),
                      reactionStarsActiveBackground: UIColor(rgb: 0xFFBC2E, alpha: 1.0),
-@@ -826,14 +834,14 @@ public func makeDefaultDayPresentationTheme(extendingThemeReference: Presentatio
+@@ -826,14 +827,14 @@ public func makeDefaultDayPresentationTheme(extendingThemeReference: Presentatio
                      reactionActiveMediaPlaceholder: UIColor(rgb: 0xffffff, alpha: 0.2)
                  ),
                  withoutWallpaper: PresentationThemeBubbleColorComponents(
@@ -804,7 +810,7 @@ index 6723524..b48a8d2 100644
                      reactionStarsInactiveBackground: UIColor(rgb: 0xFEF1D4, alpha: 1.0),
                      reactionStarsInactiveForeground: UIColor(rgb: 0xD3720A),
                      reactionStarsActiveBackground: UIColor(rgb: 0xFFBC2E, alpha: 1.0),
-@@ -843,7 +851,7 @@ public func makeDefaultDayPresentationTheme(extendingThemeReference: Presentatio
+@@ -843,7 +844,7 @@ public func makeDefaultDayPresentationTheme(extendingThemeReference: Presentatio
                  )
              ),
              primaryTextColor: UIColor(rgb: 0xffffff),
@@ -813,7 +819,7 @@ index 6723524..b48a8d2 100644
              linkTextColor: UIColor(rgb: 0xffffff),
              linkHighlightColor: UIColor(rgb: 0xffffff, alpha: 0.3),
              scamColor: UIColor(rgb: 0xffffff),
-@@ -854,27 +862,27 @@ public func makeDefaultDayPresentationTheme(extendingThemeReference: Presentatio
+@@ -854,27 +855,27 @@ public func makeDefaultDayPresentationTheme(extendingThemeReference: Presentatio
              mediaActiveControlColor: UIColor(rgb: 0xffffff),
              mediaInactiveControlColor: UIColor(rgb: 0xffffff, alpha: 0.65),
              mediaControlInnerBackgroundColor: .clear,
@@ -852,7 +858,7 @@ index 6723524..b48a8d2 100644
                  reactionStarsInactiveBackground: UIColor(rgb: 0xFEF1D4, alpha: 1.0),
                  reactionStarsInactiveForeground: UIColor(rgb: 0xD3720A),
                  reactionStarsActiveBackground: UIColor(rgb: 0xFFBC2E, alpha: 1.0),
-@@ -883,14 +891,14 @@ public func makeDefaultDayPresentationTheme(extendingThemeReference: Presentatio
+@@ -883,14 +884,14 @@ public func makeDefaultDayPresentationTheme(extendingThemeReference: Presentatio
                  reactionActiveMediaPlaceholder: UIColor(rgb: 0xffffff, alpha: 0.2)
              ),
              withoutWallpaper: PresentationThemeBubbleColorComponents(
@@ -872,7 +878,7 @@ index 6723524..b48a8d2 100644
                  reactionStarsInactiveBackground: UIColor(rgb: 0xFEF1D4, alpha: 1.0),
                  reactionStarsInactiveForeground: UIColor(rgb: 0xD3720A),
                  reactionStarsActiveBackground: UIColor(rgb: 0xFFBC2E, alpha: 1.0),
-@@ -899,61 +907,61 @@ public func makeDefaultDayPresentationTheme(extendingThemeReference: Presentatio
+@@ -899,61 +900,61 @@ public func makeDefaultDayPresentationTheme(extendingThemeReference: Presentatio
                  reactionActiveMediaPlaceholder: UIColor(rgb: 0xffffff, alpha: 0.2)
              )
          ),
@@ -968,7 +974,7 @@ index 6723524..b48a8d2 100644
          mediaRecordingDotColor: UIColor(rgb: 0xed2521),
          mediaRecordingControl: inputPanelMediaRecordingControl
      )
-@@ -996,18 +1004,16 @@ public func makeDefaultDayPresentationTheme(extendingThemeReference: Presentatio
+@@ -996,18 +997,16 @@ public func makeDefaultDayPresentationTheme(extendingThemeReference: Presentatio
      )
      
      let historyNavigation = PresentationThemeChatHistoryNavigation(
@@ -992,7 +998,7 @@ index 6723524..b48a8d2 100644
          animateMessageColors: false,
          message: day ? messageDay : message,
          serviceMessage: day ? serviceMessageDay : serviceMessage,
-@@ -1018,41 +1024,41 @@ public func makeDefaultDayPresentationTheme(extendingThemeReference: Presentatio
+@@ -1018,41 +1017,41 @@ public func makeDefaultDayPresentationTheme(extendingThemeReference: Presentatio
      )
      
      let actionSheet = PresentationThemeActionSheet(
