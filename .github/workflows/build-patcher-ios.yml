@@ -2,6 +2,15 @@ name: Build Fgram Patcher iOS App
 
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: macOS runner
+        required: false
+        default: macos-15
+        type: choice
+        options:
+          - macos-15
+          - macos-latest
   push:
     branches:
       - main
@@ -14,7 +23,7 @@ permissions:
 
 jobs:
   build-patcher:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     timeout-minutes: 25
 
     steps:
