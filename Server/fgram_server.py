@@ -18,6 +18,7 @@ import hashlib
 import http.server
 import json
 import os
+import plistlib
 import posixpath
 import re
 import shutil
@@ -419,6 +420,24 @@ def sync_repo_sources() -> dict[str, Any]:
         shutil.rmtree(stage_dir, ignore_errors=True)
 
 
+def _read_patcher_bundle_version(ipa_path: Path) -> tuple[str, str]:
+    """Read CFBundleShortVersionString and CFBundleVersion from Payload/*.app/Info.plist."""
+    try:
+        with zipfile.ZipFile(ipa_path, "r") as zf:
+            plist_name = next(
+                (n for n in zf.namelist() if re.match(r"^Payload/[^/]+\.app/Info\.plist$", n)),
+                None,
+            )
+            if plist_name:
+                info = plistlib.loads(zf.read(plist_name))
+                ver = str(info.get("CFBundleShortVersionString") or "1.0")
+                bld = str(info.get("CFBundleVersion") or "1")
+                return ver, bld
+    except Exception:
+        pass
+    return "1.0", "1"
+
+
 def sync_patcher_from_github() -> dict[str, Any]:
     """Pull FgramPatcher.ipa from patcher-latest GitHub Release if available."""
     if not GITHUB_REPO:
@@ -449,10 +468,12 @@ def sync_patcher_from_github() -> dict[str, Any]:
             while chunk := resp.read(CHUNK_SIZE):
                 out.write(chunk)
         os.replace(tmp, dest)
+        ver, bld = _read_patcher_bundle_version(dest)
         meta = {
             "releaseId": rel_id,
             "filename": "FgramPatcher.ipa",
-            "version": "1.0",
+            "version": ver,
+            "build": bld,
             "sizeBytes": dest.stat().st_size,
             "sha256": sha256_file(dest),
             "updatedAt": utc_now_iso(),
