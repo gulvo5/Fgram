@@ -24,6 +24,7 @@ import shutil
 import socketserver
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -74,7 +75,11 @@ AUTO_SYNC_MINUTES = max(5, int(os.environ.get("FGRAM_AUTO_SYNC_MINUTES", "15")))
 RELEASES_DIR = DATA_DIR / "releases"
 STAGING_DIR = DATA_DIR / "staging"
 CATALOG_DIR = DATA_DIR / "catalog"
+SOURCES_DIR = DATA_DIR / "sources"
+PATCHER_DIR = DATA_DIR / "patcher"
 MANIFEST_PATH = RELEASES_DIR / "latest.json"
+SOURCES_META_PATH = SOURCES_DIR / "meta.json"
+PATCHER_META_PATH = PATCHER_DIR / "latest.json"
 
 UPLOAD_LOCK = threading.Lock()
 SYNC_LOCK = threading.Lock()
@@ -95,7 +100,7 @@ SWALLOW_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"
 
 
 def ensure_dirs() -> None:
-    for path in (RELEASES_DIR, STAGING_DIR, CATALOG_DIR, CATALOG_DIR / "plugins"):
+    for path in (RELEASES_DIR, STAGING_DIR, CATALOG_DIR, CATALOG_DIR / "plugins", SOURCES_DIR, PATCHER_DIR):
         path.mkdir(parents=True, exist_ok=True)
     catalog_file = CATALOG_DIR / "catalog.json"
     if not catalog_file.exists():
@@ -287,7 +292,15 @@ def sync_from_github() -> dict[str, Any]:
 
         curr = load_latest_manifest()
         if curr and curr.get("version") == tag and str(curr.get("build")) == build_id:
-            res = {"status": "up_to_date", "version": tag, "build": build_id}
+            patcher_res = sync_patcher_from_github()
+            sources_res = sync_repo_sources()
+            res = {
+                "status": "up_to_date",
+                "version": tag,
+                "build": build_id,
+                "patcher": patcher_res.get("status"),
+                "sourcesSynced": bool(sources_res.get("synced")),
+            }
             LAST_SYNC_STATUS["lastSyncAt"] = utc_now_iso()
             LAST_SYNC_STATUS["lastResult"] = res
             return res
@@ -333,6 +346,8 @@ def sync_from_github() -> dict[str, Any]:
 
         LAST_SYNC_STATUS["lastSyncAt"] = utc_now_iso()
         LAST_SYNC_STATUS["lastResult"] = {"status": "updated", "version": tag, "build": build_id}
+        sync_patcher_from_github()
+        sync_repo_sources()
         return published
     except Exception as exc:
         LAST_SYNC_STATUS["lastSyncAt"] = utc_now_iso()
@@ -341,6 +356,111 @@ def sync_from_github() -> dict[str, Any]:
     finally:
         LAST_SYNC_STATUS["running"] = False
         SYNC_LOCK.release()
+
+
+def sync_repo_sources() -> dict[str, Any]:
+    """Download Fgram project sources from GitHub main tarball into Pi storage & update plugin catalog."""
+    if not GITHUB_REPO:
+        return {"status": "skipped", "reason": "FGRAM_GITHUB_REPO not set"}
+    headers = {"User-Agent": "fgram-pi-sources"}
+    if GITHUB_TOKEN:
+        headers["Authorization"] = f"Bearer {GITHUB_TOKEN}"
+    tar_url = f"https://api.github.com/repos/{GITHUB_REPO}/tarball/main"
+    stage_dir = Path(tempfile.mkdtemp(prefix="src_", dir=STAGING_DIR))
+    try:
+        tar_path = stage_dir / "main.tar.gz"
+        req = urllib.request.Request(tar_url, headers=headers)
+        with urllib.request.urlopen(req, timeout=60) as resp, tar_path.open("wb") as out:
+            while chunk := resp.read(CHUNK_SIZE):
+                out.write(chunk)
+
+        extract_dir = stage_dir / "extracted"
+        extract_dir.mkdir(parents=True, exist_ok=True)
+        with tarfile.open(tar_path, "r:gz") as tf:
+            for member in tf.getmembers():
+                # Only extract source manifests, patches, Catalog, Scripts, Fgram (skip large icons archive duplication if unneeded)
+                parts = member.name.split("/", 1)
+                rel = parts[1] if len(parts) > 1 else ""
+                if not rel or rel.startswith(("Fgram/", "Patches/", "Catalog/", "Scripts/", "config/")):
+                    tf.extract(member, extract_dir)
+
+        roots = [p for p in extract_dir.iterdir() if p.is_dir()]
+        if not roots:
+            return {"status": "error", "message": "Empty source archive"}
+        src_root = roots[0]
+
+        for sub in ("Fgram", "Patches", "Catalog", "Scripts", "config"):
+            cand = src_root / sub
+            if cand.exists():
+                dest = SOURCES_DIR / sub
+                if dest.exists():
+                    shutil.rmtree(dest, ignore_errors=True)
+                shutil.copytree(cand, dest)
+
+        # Sync Catalog/ into active runtime CATALOG_DIR
+        cat_src = SOURCES_DIR / "Catalog"
+        if (cat_src / "catalog.json").is_file():
+            shutil.copy2(cat_src / "catalog.json", CATALOG_DIR / "catalog.json")
+        if (cat_src / "plugins").is_dir():
+            for js in (cat_src / "plugins").glob("*.js"):
+                shutil.copy2(js, CATALOG_DIR / "plugins" / js.name)
+
+        meta = {
+            "synced": True,
+            "repo": GITHUB_REPO,
+            "updatedAt": utc_now_iso(),
+            "patchCount": len(list((SOURCES_DIR / "Patches").glob("*.patch"))) if (SOURCES_DIR / "Patches").is_dir() else 0,
+        }
+        SOURCES_META_PATH.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+        return meta
+    except Exception as exc:
+        return {"status": "error", "message": str(exc)}
+    finally:
+        shutil.rmtree(stage_dir, ignore_errors=True)
+
+
+def sync_patcher_from_github() -> dict[str, Any]:
+    """Pull FgramPatcher.ipa from patcher-latest GitHub Release if available."""
+    if not GITHUB_REPO:
+        return {"status": "skipped"}
+    headers = {"User-Agent": "fgram-pi-patcher", "Accept": "application/vnd.github+json"}
+    if GITHUB_TOKEN:
+        headers["Authorization"] = f"Bearer {GITHUB_TOKEN}"
+    try:
+        req = urllib.request.Request(f"https://api.github.com/repos/{GITHUB_REPO}/releases/tags/patcher-latest", headers=headers)
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            rel = json.loads(resp.read().decode("utf-8"))
+        asset = next((a for a in rel.get("assets", []) if a["name"].endswith(".ipa")), None)
+        if not asset:
+            return {"status": "no_asset"}
+        rel_id = str(rel.get("id", "1"))
+        if PATCHER_META_PATH.is_file():
+            curr = json.loads(PATCHER_META_PATH.read_text(encoding="utf-8"))
+            if str(curr.get("releaseId")) == rel_id and (PATCHER_DIR / "FgramPatcher.ipa").is_file():
+                return {"status": "up_to_date"}
+
+        dest = PATCHER_DIR / "FgramPatcher.ipa"
+        tmp = PATCHER_DIR / "FgramPatcher.ipa.tmp"
+        dl_headers = {"User-Agent": "fgram-pi-patcher", "Accept": "application/octet-stream"}
+        if GITHUB_TOKEN:
+            dl_headers["Authorization"] = f"Bearer {GITHUB_TOKEN}"
+        dl_req = urllib.request.Request(asset["url"], headers=dl_headers)
+        with urllib.request.urlopen(dl_req, timeout=180) as resp, tmp.open("wb") as out:
+            while chunk := resp.read(CHUNK_SIZE):
+                out.write(chunk)
+        os.replace(tmp, dest)
+        meta = {
+            "releaseId": rel_id,
+            "filename": "FgramPatcher.ipa",
+            "version": "1.0",
+            "sizeBytes": dest.stat().st_size,
+            "sha256": sha256_file(dest),
+            "updatedAt": utc_now_iso(),
+        }
+        PATCHER_META_PATH.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+        return {"status": "updated", "meta": meta}
+    except Exception as exc:
+        return {"status": "error", "message": str(exc)}
 
 
 def auto_sync_loop() -> None:
@@ -540,7 +660,82 @@ class FgramHandler(http.server.BaseHTTPRequestHandler):
             response = dict(manifest)
             response["serverDiskFreeMB"] = round(disk.free / (1024 * 1024), 1)
             response["sync"] = LAST_SYNC_STATUS
+            if PATCHER_META_PATH.is_file():
+                try:
+                    response["patcherApp"] = json.loads(PATCHER_META_PATH.read_text(encoding="utf-8"))
+                except Exception:
+                    pass
+            if SOURCES_META_PATH.is_file():
+                try:
+                    response["sources"] = json.loads(SOURCES_META_PATH.read_text(encoding="utf-8"))
+                except Exception:
+                    pass
             self._send_json(200, response)
+            return
+
+        if path == "/api/v1/patcher/latest":
+            if PATCHER_META_PATH.is_file() and (PATCHER_DIR / "FgramPatcher.ipa").is_file():
+                self._send_json(200, json.loads(PATCHER_META_PATH.read_text(encoding="utf-8")))
+            else:
+                self._send_json(404, {"error": "patcher_not_synced"})
+            return
+
+        if path == "/api/v1/download/patcher":
+            ipa = PATCHER_DIR / "FgramPatcher.ipa"
+            if not ipa.is_file():
+                sync_patcher_from_github()
+            self._serve_file_with_range(ipa, "FgramPatcher.ipa", "application/octet-stream")
+            return
+
+        if path == "/api/v1/sources/status":
+            if not self._require_client_auth(query):
+                return
+            if SOURCES_META_PATH.is_file():
+                self._send_json(200, json.loads(SOURCES_META_PATH.read_text(encoding="utf-8")))
+            else:
+                self._send_json(200, {"synced": False})
+            return
+
+        if path == "/altstore.json":
+            host = self.headers.get("Host") or f"192.168.1.159:{PORT}"
+            scheme = "http"
+            key_q = urllib.parse.urlencode({"key": CLIENT_API_KEY})
+            apps = []
+            manifest = load_latest_manifest()
+            if manifest and "lite" in manifest.get("variants", {}):
+                lv = manifest["variants"]["lite"]
+                apps.append({
+                    "name": "Fgram",
+                    "bundleIdentifier": "ph.telegra.Telegraph",
+                    "developerName": "Fgram",
+                    "subtitle": "Monochrome Minimalist Telegram 13.5",
+                    "version": manifest.get("version", "13.5").split("-")[0],
+                    "versionDate": manifest.get("updatedAt", utc_now_iso()),
+                    "downloadURL": f"{scheme}://{host}/api/v1/download/lite?{key_q}",
+                    "localizedDescription": "Fgram mod на базе Telegram 13.5 в едином серо-белом стиле.",
+                    "iconURL": f"{scheme}://{host}/icon.svg",
+                    "size": lv.get("sizeBytes", 0),
+                })
+            if PATCHER_META_PATH.is_file() and (PATCHER_DIR / "FgramPatcher.ipa").is_file():
+                pm = json.loads(PATCHER_META_PATH.read_text(encoding="utf-8"))
+                apps.append({
+                    "name": "Fgram Patcher",
+                    "bundleIdentifier": "com.fgram.patcher",
+                    "developerName": "Fgram",
+                    "subtitle": "Сборщик и патчер Fgram IPA прямо на iPhone",
+                    "version": pm.get("version", "1.0"),
+                    "versionDate": pm.get("updatedAt", utc_now_iso()),
+                    "downloadURL": f"{scheme}://{host}/api/v1/download/patcher",
+                    "localizedDescription": "Собирает Full/Lite IPA через Raspberry Pi или локально на телефоне.",
+                    "iconURL": f"{scheme}://{host}/icon.svg",
+                    "size": pm.get("sizeBytes", 0),
+                })
+            self._send_json(200, {
+                "name": "Fgram Repo",
+                "identifier": "com.fgram.repo",
+                "sourceURL": f"{scheme}://{host}/altstore.json",
+                "apps": apps,
+            })
             return
 
         if path.startswith("/api/v1/download/"):
@@ -629,6 +824,14 @@ class FgramHandler(http.server.BaseHTTPRequestHandler):
                     self._send_json(400, {"error": "invalid_json"})
                     return
             self._serve_custom_patched_ipa(body)
+            return
+
+        if path == "/api/v1/sources/sync":
+            if not self._require_client_auth(query):
+                return
+            res = sync_repo_sources()
+            code = 200 if res.get("status") != "error" else 502
+            self._send_json(code, res)
             return
 
         if path == "/api/v1/sync-github":

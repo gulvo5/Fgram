@@ -1,0 +1,73 @@
+name: Build Fgram Patcher iOS App
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "PatcherApp/**"
+      - ".github/workflows/build-patcher-ios.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  build-patcher:
+    runs-on: macos-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout Fgram repository
+        uses: actions/checkout@v4
+
+      - name: Generate Xcode project with xcodegen
+        working-directory: PatcherApp
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen generate
+
+      - name: Build FgramPatcher.app for iOS
+        working-directory: PatcherApp
+        run: |
+          xcodebuild \
+            -project FgramPatcher.xcodeproj \
+            -scheme FgramPatcher \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package FgramPatcher.ipa
+        run: |
+          mkdir -p dist/Payload
+          APP_PATH=$(find PatcherApp/build -name "*.app" -type d | head -n 1)
+          echo "Found app: $APP_PATH"
+          cp -R "$APP_PATH" "dist/Payload/FgramPatcher.app"
+          codesign --force --sign - --timestamp=none "dist/Payload/FgramPatcher.app" || true
+          (cd dist && zip -r -9 "../FgramPatcher.ipa" Payload)
+          ls -lh FgramPatcher.ipa
+
+      - name: Upload FgramPatcher.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fgram-patcher-ios
+          path: FgramPatcher.ipa
+
+      - name: Publish FgramPatcher.ipa to GitHub Release (patcher-latest)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="patcher-latest"
+          gh release delete "$TAG" -R "${{ github.repository }}" --yes 2>/dev/null || true
+          gh release create "$TAG" FgramPatcher.ipa \
+            -R "${{ github.repository }}" \
+            --target "${{ github.sha }}" \
+            --prerelease \
+            --title "Fgram Patcher (iOS App)" \
+            --notes "Standalone iOS app Fgram Patcher for GBox, ESign, Feather, KSign, AltStore, SideStore, Sideloadly."
