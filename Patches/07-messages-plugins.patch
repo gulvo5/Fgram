@@ -10,6 +10,54 @@ index 366b248..076d9e7 100644
          "//submodules/TelegramUIPreferences:TelegramUIPreferences",
          "//submodules/ImageContentAnalysis:ImageContentAnalysis",
          "//submodules/TextSelectionNode:TextSelectionNode",
+diff --git a/submodules/GalleryUI/Sources/Items/ChatImageGalleryItem.swift b/submodules/GalleryUI/Sources/Items/ChatImageGalleryItem.swift
+index fb35fc9..34b2b78 100644
+--- a/submodules/GalleryUI/Sources/Items/ChatImageGalleryItem.swift
++++ b/submodules/GalleryUI/Sources/Items/ChatImageGalleryItem.swift
+@@ -316,7 +316,8 @@ final class ChatImageGalleryItemNode: ZoomableContentGalleryItemNode {
+                 let transition = ContainedViewLayoutTransition.animated(duration: 0.2, curve: .easeInOut)
+                 if let recognizedContentNode = strongSelf.recognizedContentNode {
+                     strongSelf.imageNode.isUserInteractionEnabled = active
+-                    transition.updateAlpha(node: recognizedContentNode, alpha: active ? 1.0 : 0.0)
++                    recognizedContentNode.alpha = 1.0
++                    recognizedContentNode.setMaskVisible(active, animated: true)
+                     if active {
+                         strongSelf.updateControlsVisibility(false)
+                     } else {
+@@ -441,7 +442,8 @@ final class ChatImageGalleryItemNode: ZoomableContentGalleryItemNode {
+                         }
+                         strongSelf.footerContentNode.openActionOptions?(.url(url: payload, concealed: true, forceExternal: false, dismiss: true), message)
+                     }
+-                    recognizedContentNode.alpha = 0.0
++                    recognizedContentNode.alpha = 1.0
++                    recognizedContentNode.setMaskVisible(false, animated: false)
+                     recognizedContentNode.frame = CGRect(origin: CGPoint(), size: size)
+                     recognizedContentNode.update(size: strongSelf.imageNode.bounds.size, transition: .immediate)
+                     strongSelf.imageNode.addSubnode(recognizedContentNode)
+@@ -1562,6 +1564,7 @@ private class RecognizedContentContainer: ASDisplayNode {
+         self.recognitions = recognitions
+         
+         self.maskNode = ASImageNode()
++        self.maskNode.alpha = 0.0
+         self.maskNode.image = generateMaskImage(size: size, recognitions: recognitions)
+                 
+         super.init()
+@@ -1576,6 +1579,15 @@ private class RecognizedContentContainer: ASDisplayNode {
+         self.addSubnode(selectionNode)
+     }
+     
++    func setMaskVisible(_ visible: Bool, animated: Bool) {
++        if animated {
++            let transition = ContainedViewLayoutTransition.animated(duration: 0.2, curve: .easeInOut)
++            transition.updateAlpha(node: self.maskNode, alpha: visible ? 1.0 : 0.0)
++        } else {
++            self.maskNode.alpha = visible ? 1.0 : 0.0
++        }
++    }
++
+     func dismissSelection() {
+         let _ = self.selectionNode?.dismissSelection()
+     }
 diff --git a/submodules/GalleryUI/Sources/SecretMediaPreviewController.swift b/submodules/GalleryUI/Sources/SecretMediaPreviewController.swift
 index 33e36ec..e20bdb9 100644
 --- a/submodules/GalleryUI/Sources/SecretMediaPreviewController.swift
@@ -63,6 +111,28 @@ index 33e36ec..e20bdb9 100644
                      if let self {
                          if self.currentNodeMessageIsViewOnce || (duration < 30.0 && !self.currentMessageIsDismissed) {
                              if let node = self.controllerNode.pager.centralItemNode() as? UniversalVideoGalleryItemNode {
+diff --git a/submodules/ImageContentAnalysis/Sources/ImageContentAnalysis.swift b/submodules/ImageContentAnalysis/Sources/ImageContentAnalysis.swift
+index cc08759..115b020 100644
+--- a/submodules/ImageContentAnalysis/Sources/ImageContentAnalysis.swift
++++ b/submodules/ImageContentAnalysis/Sources/ImageContentAnalysis.swift
+@@ -333,16 +333,13 @@ private func recognizeContent(in image: UIImage?) -> Signal<[RecognizedContent],
+ }
+ 
+ public func recognizedContent(context: AccountContext, image: @escaping () -> UIImage?, messageId: EngineMessage.Id) -> Signal<[RecognizedContent], NoError> {
+-    if context.sharedContext.immediateExperimentalUISettings.disableImageContentAnalysis {
+-        return .single([])
+-    }
+     return cachedImageRecognizedContent(engine: context.engine, messageId: messageId)
+     |> mapToSignal { cachedContent -> Signal<[RecognizedContent], NoError> in
+         if let cachedContent = cachedContent {
+             return .single(cachedContent.results)
+         } else {
+             return (.complete()
+-            |> delay(0.3, queue: Queue.concurrentDefaultQueue()))
++            |> delay(0.05, queue: Queue.concurrentDefaultQueue()))
+             |> then(
+                 recognizeContent(in: image())
+                 |> beforeNext { results in
 diff --git a/submodules/LegacyMediaPickerUI/Sources/LegacyMediaPickers.swift b/submodules/LegacyMediaPickerUI/Sources/LegacyMediaPickers.swift
 index 242b437..4f9fb94 100644
 --- a/submodules/LegacyMediaPickerUI/Sources/LegacyMediaPickers.swift
@@ -163,6 +233,60 @@ index 1dba02a..66e4af9 100644
              self.bigParts = false
              self.defaultPartSize = 256 * 1024
              self.bigTotalParts = nil
+diff --git a/submodules/TelegramCore/Sources/State/HistoryViewStateValidation.swift b/submodules/TelegramCore/Sources/State/HistoryViewStateValidation.swift
+index 436b47d..e00e703 100644
+--- a/submodules/TelegramCore/Sources/State/HistoryViewStateValidation.swift
++++ b/submodules/TelegramCore/Sources/State/HistoryViewStateValidation.swift
+@@ -1045,8 +1045,14 @@ private func validateBatch(postbox: Postbox, network: Network, transaction: Tran
+                                         return .update(StoreMessage(id: currentMessage.id, customStableId: nil, globallyUniqueId: currentMessage.globallyUniqueId, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: currentMessage.timestamp, flags: StoreMessageFlags(currentMessage.flags), tags: updatedTags, globalTags: currentMessage.globalTags, localTags: currentMessage.localTags, forwardInfo: storeForwardInfo, authorId: currentMessage.author?.id, text: currentMessage.text, attributes: attributes, media: currentMessage.media))
+                                     })
+                                 } else {
+-                                    _internal_deleteMessages(transaction: transaction, mediaBox: postbox.mediaBox, ids: [id])
+-                                    Logger.shared.log("HistoryValidation", "deleting message \(id) in \(id.peerId)")
++                                    let (deleteIds, preserveIds) = fgramPartitionDeletedMessageIds(transaction: transaction, ids: [id])
++                                    if !preserveIds.isEmpty {
++                                        fgramMarkMessagesAsDeleted(transaction: transaction, ids: preserveIds)
++                                    }
++                                    if !deleteIds.isEmpty {
++                                        _internal_deleteMessages(transaction: transaction, mediaBox: postbox.mediaBox, ids: deleteIds)
++                                        Logger.shared.log("HistoryValidation", "deleting message \(id) in \(id.peerId)")
++                                    }
+                                 }
+                             }
+                         }
+@@ -1247,11 +1253,13 @@ private func validateReplyThreadBatch(postbox: Postbox, network: Network, transa
+                         }
+                     }
+                 
+-                    for id in removedMessageIds {
+-                        if !validMessageIds.contains(id) {
+-                            _internal_deleteMessages(transaction: transaction, mediaBox: postbox.mediaBox, ids: [id])
+-                            Logger.shared.log("HistoryValidation", "deleting thread message \(id) in \(id.peerId)")
+-                        }
++                    let (deleteIds, preserveIds) = fgramPartitionDeletedMessageIds(transaction: transaction, ids: removedMessageIds.filter { !validMessageIds.contains($0) })
++                    if !preserveIds.isEmpty {
++                        fgramMarkMessagesAsDeleted(transaction: transaction, ids: preserveIds)
++                    }
++                    for id in deleteIds {
++                        _internal_deleteMessages(transaction: transaction, mediaBox: postbox.mediaBox, ids: [id])
++                        Logger.shared.log("HistoryValidation", "deleting thread message \(id) in \(id.peerId)")
+                     }
+                 }
+             }
+@@ -1702,7 +1710,12 @@ extension AccountStateManager.Impl {
+                     syncCoreHistoryValidationStamp(transaction: transaction, id: id, pts: pts, removingTag: nil)
+                 }
+             }
+-            for id in box.absent where !box.answerIds.contains(id) && transaction.messageExists(id: id) {
++            let absentIds = box.absent.filter { !box.answerIds.contains($0) && transaction.messageExists(id: $0) }
++            let (deleteAbsentIds, preserveAbsentIds) = fgramPartitionDeletedMessageIds(transaction: transaction, ids: absentIds)
++            if !preserveAbsentIds.isEmpty {
++                fgramMarkMessagesAsDeleted(transaction: transaction, ids: preserveAbsentIds)
++            }
++            for id in deleteAbsentIds {
+                 // The server no longer has it, whatever the view's tag (I-1: untagging it kept a ghost, stamped).
+                 _internal_deleteMessages(transaction: transaction, mediaBox: postbox.mediaBox, ids: [id])
+                 Logger.shared.log("HistoryValidation", "deleting message \(id) in \(id.peerId)")
 diff --git a/submodules/TelegramCore/Sources/State/ServerMessageMerge.swift b/submodules/TelegramCore/Sources/State/ServerMessageMerge.swift
 index 7c45560..b0fea39 100644
 --- a/submodules/TelegramCore/Sources/State/ServerMessageMerge.swift
@@ -205,7 +329,7 @@ index 7c45560..b0fea39 100644
      return message.withUpdatedLocalTags(updatedLocalTags).withUpdatedFlags(updatedFlags).withUpdatedAttributes(updatedAttributes).withUpdatedMedia(updatedMedia)
  }
 diff --git a/submodules/TelegramCore/Sources/State/Sync/StateReplay+Messages.swift b/submodules/TelegramCore/Sources/State/Sync/StateReplay+Messages.swift
-index 5244f7b..680d02b 100644
+index 5244f7b..6119c82 100644
 --- a/submodules/TelegramCore/Sources/State/Sync/StateReplay+Messages.swift
 +++ b/submodules/TelegramCore/Sources/State/Sync/StateReplay+Messages.swift
 @@ -4,6 +4,56 @@ import SwiftSignalKit
@@ -214,7 +338,7 @@ index 5244f7b..680d02b 100644
  import EncryptionProvider
 +import FgramCore
 +
-+private func fgramPartitionDeletedMessageIds(transaction: Transaction, ids: [MessageId]) -> (deleteIds: [MessageId], preserveIds: [MessageId]) {
++internal func fgramPartitionDeletedMessageIds(transaction: Transaction, ids: [MessageId]) -> (deleteIds: [MessageId], preserveIds: [MessageId]) {
 +    let settings = FgramSettingsStore.shared.current().messages
 +    guard settings.showDeletedMessages else {
 +        return (ids, [])
@@ -243,7 +367,7 @@ index 5244f7b..680d02b 100644
 +    return (deleteIds, preserveIds)
 +}
 +
-+private func fgramMarkMessagesAsDeleted(transaction: Transaction, ids: [MessageId]) {
++internal func fgramMarkMessagesAsDeleted(transaction: Transaction, ids: [MessageId]) {
 +    for id in ids {
 +        transaction.updateMessage(id, update: { currentMessage in
 +            var updatedAttributes = currentMessage.attributes
@@ -265,7 +389,7 @@ index 5244f7b..680d02b 100644
  
  /// Messages: added (to a history, scheduled, quick replies), edited and deleted, and ephemeral replacements; what hangs
  /// off a message: polls, media and web pages, pins, views, reactions, transcriptions, extended media; drafts and
-@@ -326,25 +376,54 @@ extension ReplayContext {
+@@ -326,26 +376,50 @@ extension ReplayContext {
      
      func applyDeleteMessagesWithGlobalIds(_ ids: [Int32]) {
          // An id that names no stored message names no chat: the counters that could count it are forgotten.
@@ -297,12 +421,7 @@ index 5244f7b..680d02b 100644
 +            }
 +        } else {
 +            fgramMarkMessagesAsDeleted(transaction: transaction, ids: preserveIds)
-+            let preservedGlobalIds = Set(preserveIds.compactMap { id -> Int32? in
-+                guard let gid = transaction.getMessage(id)?.globallyUniqueId else {
-+                    return nil
-+                }
-+                return Int32(truncatingIfNeeded: gid)
-+            })
++            let preservedGlobalIds = Set(preserveIds.map(\.id))
 +            let remainingIds = ids.filter { !preservedGlobalIds.contains($0) }
 +            if !remainingIds.isEmpty {
 +                var resourceIds: [MediaResourceId] = []
@@ -319,22 +438,21 @@ index 5244f7b..680d02b 100644
      
      func applyDeleteMessages(_ ids: [MessageId]) {
 -        _internal_deleteMessages(transaction: transaction, mediaBox: mediaBox, ids: ids, manualAddMessageThreadStatsDifference: { id, add, remove in
--            self.addMessageThreadStatsDifference(threadKey: id, remove: remove, addedMessagePeer: nil, addedMessageId: nil, isOutgoing: false)
--        })
--        deletedMessageIds.append(contentsOf: ids.map { .messageId($0) })
 +        let (deleteIds, preserveIds) = fgramPartitionDeletedMessageIds(transaction: transaction, ids: ids)
 +        if !preserveIds.isEmpty {
 +            fgramMarkMessagesAsDeleted(transaction: transaction, ids: preserveIds)
 +        }
-+        if !deleteIds.isEmpty {
-+            _internal_deleteMessages(transaction: transaction, mediaBox: mediaBox, ids: deleteIds, manualAddMessageThreadStatsDifference: { id, add, remove in
-+                self.addMessageThreadStatsDifference(threadKey: id, remove: remove, addedMessagePeer: nil, addedMessageId: nil, isOutgoing: false)
-+            })
-+            deletedMessageIds.append(contentsOf: deleteIds.map { .messageId($0) })
-+        }
++    if !deleteIds.isEmpty {
++        _internal_deleteMessages(transaction: transaction, mediaBox: mediaBox, ids: deleteIds, manualAddMessageThreadStatsDifference: { id, add, remove in
+             self.addMessageThreadStatsDifference(threadKey: id, remove: remove, addedMessagePeer: nil, addedMessageId: nil, isOutgoing: false)
+         })
+-        deletedMessageIds.append(contentsOf: ids.map { .messageId($0) })
++        deletedMessageIds.append(contentsOf: deleteIds.map { .messageId($0) })
      }
++}
      
      func applyUpdateMinAvailableMessage(_ id: MessageId) {
+         if let message = transaction.getMessage(id) {
 diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageAnimatedStickerItemNode/BUILD b/submodules/TelegramUI/Components/Chat/ChatMessageAnimatedStickerItemNode/BUILD
 index 22010ec..f0ca67b 100644
 --- a/submodules/TelegramUI/Components/Chat/ChatMessageAnimatedStickerItemNode/BUILD

@@ -46,6 +46,21 @@ public final class FgramPluginEngine: @unchecked Sendable {
             ?? FileManager.default.temporaryDirectory
         self.storageDir = appSupport.appendingPathComponent("FgramPlugins", isDirectory: true)
         try? FileManager.default.createDirectory(at: self.storageDir, withIntermediateDirectories: true)
+        self.seedBundledPluginsIfNeeded()
+    }
+
+    private func seedBundledPluginsIfNeeded() {
+        guard let dir = Bundle.main.resourceURL?.appendingPathComponent("fgram_plugins", isDirectory: true),
+              let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else {
+            return
+        }
+        for fileURL in files where fileURL.pathExtension.lowercased() == "js" {
+            let destURL = self.storageDir.appendingPathComponent(fileURL.lastPathComponent)
+            if !FileManager.default.fileExists(atPath: destURL.path),
+               let data = try? Data(contentsOf: fileURL) {
+                try? data.write(to: destURL, options: [.atomic])
+            }
+        }
     }
 
     public func verifySHA256(data: Data, expectedHex: String) -> Bool {

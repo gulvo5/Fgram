@@ -1,0 +1,651 @@
+diff --git a/submodules/TelegramUI/Sources/AppDelegate.swift b/submodules/TelegramUI/Sources/AppDelegate.swift
+--- a/submodules/TelegramUI/Sources/AppDelegate.swift
++++ b/submodules/TelegramUI/Sources/AppDelegate.swift
+@@ -1003,25 +1003,13 @@
+             self.window?.rootViewController?.dismiss(animated: true, completion: nil)
+         }, getAvailableAlternateIcons: {
+             if #available(iOS 10.3, *) {
+-                var icons = [
+-                    PresentationAppIcon(name: "BlueIcon", imageName: "BlueIcon", isDefault: buildConfig.isAppStoreBuild),
+-                    PresentationAppIcon(name: "New2", imageName: "New2"),
++                return [
++                    PresentationAppIcon(name: "BlackIcon", imageName: "BlackIcon", isDefault: true),
++                    PresentationAppIcon(name: "WhiteFilledIcon", imageName: "WhiteFilledIcon"),
+                     PresentationAppIcon(name: "New1", imageName: "New1"),
+-                    PresentationAppIcon(name: "BlackIcon", imageName: "BlackIcon"),
+-                    PresentationAppIcon(name: "BlueClassicIcon", imageName: "BlueClassicIcon"),
+-                    PresentationAppIcon(name: "BlackClassicIcon", imageName: "BlackClassicIcon"),
+-                    PresentationAppIcon(name: "BlueFilledIcon", imageName: "BlueFilledIcon"),
+-                    PresentationAppIcon(name: "BlackFilledIcon", imageName: "BlackFilledIcon")
++                    PresentationAppIcon(name: "BlackFilledIcon", imageName: "BlackFilledIcon"),
++                    PresentationAppIcon(name: "New2", imageName: "New2")
+                 ]
+-                if buildConfig.isInternalBuild {
+-                    icons.append(PresentationAppIcon(name: "WhiteFilledIcon", imageName: "WhiteFilledIcon"))
+-                }
+-                
+-                icons.append(PresentationAppIcon(name: "Premium", imageName: "Premium", isPremium: true))
+-                icons.append(PresentationAppIcon(name: "PremiumTurbo", imageName: "PremiumTurbo", isPremium: true))
+-                icons.append(PresentationAppIcon(name: "PremiumBlack", imageName: "PremiumBlack", isPremium: true))
+-                
+-                return icons
+             } else {
+                 return []
+             }
+diff --git a/submodules/SettingsUI/Sources/Themes/ThemeSettingsAppIconItem.swift b/submodules/SettingsUI/Sources/Themes/ThemeSettingsAppIconItem.swift
+--- a/submodules/SettingsUI/Sources/Themes/ThemeSettingsAppIconItem.swift
++++ b/submodules/SettingsUI/Sources/Themes/ThemeSettingsAppIconItem.swift
+@@ -387,32 +387,21 @@
+                             var name = "Icon"
+                             var bordered = true
+                             switch icon.name {
+-                                case "BlueIcon":
+-                                    name = item.strings.Appearance_AppIconDefault
+                                 case "BlackIcon":
+-                                    name = item.strings.Appearance_AppIconDefaultX
+-                                case "BlueClassicIcon":
+-                                    name = item.strings.Appearance_AppIconClassic
+-                                case "BlackClassicIcon":
+-                                    name = item.strings.Appearance_AppIconClassicX
+-                                case "BlueFilledIcon":
+-                                    name = item.strings.Appearance_AppIconFilled
++                                    name = "Black"
++                                    bordered = false
++                                case "WhiteFilledIcon", "WhiteFilled":
++                                    name = "White"
++                                    bordered = false
++                                case "New1":
++                                    name = "Chrome"
+                                     bordered = false
+                                 case "BlackFilledIcon":
+-                                    name = item.strings.Appearance_AppIconFilledX
++                                    name = "Obsidian"
+                                     bordered = false
+-                                case "WhiteFilled":
+-                                    name = "⍺ White"
+-                                case "New1":
+-                                    name = item.strings.Appearance_AppIconNew1
+                                 case "New2":
+-                                    name = item.strings.Appearance_AppIconNew2
+-                                case "Premium":
+-                                    name = item.strings.Appearance_AppIconPremium
+-                                case "PremiumBlack":
+-                                    name = item.strings.Appearance_AppIconBlack
+-                                case "PremiumTurbo":
+-                                    name = item.strings.Appearance_AppIconTurbo
++                                    name = "Ice"
++                                    bordered = false
+                                 default:
+                                     name = icon.name
+                             }
+diff --git a/submodules/TelegramUI/Components/Chat/ChatTextInputActionButtonsNode/Sources/ChatTextInputActionButtonsNode.swift b/submodules/TelegramUI/Components/Chat/ChatTextInputActionButtonsNode/Sources/ChatTextInputActionButtonsNode.swift
+--- a/submodules/TelegramUI/Components/Chat/ChatTextInputActionButtonsNode/Sources/ChatTextInputActionButtonsNode.swift
++++ b/submodules/TelegramUI/Components/Chat/ChatTextInputActionButtonsNode/Sources/ChatTextInputActionButtonsNode.swift
+@@ -143,6 +143,10 @@
+     public let micButton: ChatTextInputMediaRecordingButton
+     public let stopButtonIcon: GlassBackgroundView.ContentImageView
+     public let stopButton: HighlightTrackingButton
++    public var fgramCancelSendActive: Bool = false
++    public let fgramCancelSendButton: HighlightTrackingButton
++    private let fgramCancelSendIcon: UIImageView
++    private let fgramCancelProgressLayer: SimpleShapeLayer
+     
+     public let sendContainerNode: ASDisplayNode
+     public let sendButtonBackgroundView: UIImageView
+@@ -241,6 +245,37 @@
+         self.stopButton = HighlightTrackingButton()
+         self.micButtonBackgroundView.contentView.addSubview(self.stopButton)
+         self.stopButton.isHidden = true
++
++        self.fgramCancelSendIcon = UIImageView()
++        self.fgramCancelSendIcon.isUserInteractionEnabled = false
++        self.fgramCancelSendIcon.alpha = 0.0
++        self.fgramCancelSendIcon.image = generateImage(CGSize(width: 16.0, height: 16.0), rotatedContext: { size, context in
++            UIGraphicsPushContext(context)
++            defer {
++                UIGraphicsPopContext()
++            }
++            context.clear(CGRect(origin: CGPoint(), size: size))
++            context.setStrokeColor(UIColor.white.cgColor)
++            context.setLineWidth(2.2)
++            context.setLineCap(.round)
++            context.move(to: CGPoint(x: 2.5, y: 2.5))
++            context.addLine(to: CGPoint(x: size.width - 2.5, y: size.height - 2.5))
++            context.move(to: CGPoint(x: size.width - 2.5, y: 2.5))
++            context.addLine(to: CGPoint(x: 2.5, y: size.height - 2.5))
++            context.strokePath()
++        })?.withRenderingMode(.alwaysTemplate)
++        self.micButtonBackgroundView.contentView.addSubview(self.fgramCancelSendIcon)
++
++        self.fgramCancelProgressLayer = SimpleShapeLayer()
++        self.fgramCancelProgressLayer.fillColor = nil
++        self.fgramCancelProgressLayer.lineWidth = 2.0
++        self.fgramCancelProgressLayer.lineCap = .round
++        self.fgramCancelProgressLayer.isHidden = true
++        self.micButtonBackgroundView.layer.addSublayer(self.fgramCancelProgressLayer)
++
++        self.fgramCancelSendButton = HighlightTrackingButton()
++        self.micButtonBackgroundView.contentView.addSubview(self.fgramCancelSendButton)
++        self.fgramCancelSendButton.isHidden = true
+         
+         self.sendContainerNode = ASDisplayNode()
+         self.sendContainerNode.layer.allowsGroupOpacity = true
+@@ -355,8 +390,35 @@
+ 
+     public func updateTheme(theme: PresentationTheme, wallpaper: TelegramWallpaper) {
+         self.micButton.updateTheme(theme: theme)
++        self.fgramCancelSendIcon.tintColor = theme.chat.inputPanel.panelControlColor
++        self.fgramCancelProgressLayer.strokeColor = theme.chat.inputPanel.panelControlColor.cgColor
+         self.expandMediaInputButtonIcon.tintColor = theme.chat.inputPanel.panelControlColor
+         self.expandMediaInputButtonIcon.setMonochromaticEffect(tintColor: theme.chat.inputPanel.panelControlColor)
++    }
++
++    public func setFgramCancelSend(_ active: Bool, duration: TimeInterval, accentColor: UIColor) {
++        self.fgramCancelSendActive = active
++        self.fgramCancelSendButton.isHidden = !active
++        self.fgramCancelSendIcon.alpha = active ? 1.0 : 0.0
++        self.fgramCancelSendIcon.tintColor = accentColor
++        self.fgramCancelProgressLayer.isHidden = !active
++        self.fgramCancelProgressLayer.removeAnimation(forKey: "fgramCancelCountdown")
++        if active {
++            self.fgramCancelProgressLayer.strokeColor = accentColor.cgColor
++            let bounds = self.micButtonBackgroundView.bounds
++            if bounds.width > 4.0 && bounds.height > 4.0 {
++                self.fgramCancelProgressLayer.frame = bounds
++                self.fgramCancelProgressLayer.path = UIBezierPath(ovalIn: bounds.insetBy(dx: 2.0, dy: 2.0)).cgPath
++            }
++            let anim = CABasicAnimation(keyPath: "strokeEnd")
++            anim.fromValue = 1.0
++            anim.toValue = 0.0
++            anim.duration = max(0.15, duration)
++            anim.fillMode = .forwards
++            anim.isRemovedOnCompletion = false
++            self.fgramCancelProgressLayer.add(anim, forKey: "fgramCancelCountdown")
++        }
++        self.updateAccessibility()
+     }
+     
+     private var absoluteRect: (CGRect, CGSize)?
+@@ -509,6 +571,17 @@
+             transition.updateBounds(layer: self.stopButtonIcon.layer, bounds: CGRect(origin: CGPoint(), size: iconFrame.size))
+         }
+         transition.updateFrame(view: self.stopButton, frame: CGRect(origin: CGPoint(), size: size))
++        if let cancelImg = self.fgramCancelSendIcon.image {
++            self.fgramCancelSendIcon.tintColor = interfaceState.theme.chat.inputPanel.panelControlColor
++            let cancelFrame = cancelImg.size.centered(in: CGRect(origin: CGPoint(), size: size))
++            transition.updatePosition(layer: self.fgramCancelSendIcon.layer, position: cancelFrame.center)
++            transition.updateBounds(layer: self.fgramCancelSendIcon.layer, bounds: CGRect(origin: CGPoint(), size: cancelFrame.size))
++        }
++        transition.updateFrame(view: self.fgramCancelSendButton, frame: CGRect(origin: CGPoint(), size: size))
++        if self.fgramCancelProgressLayer.bounds.size != size && size.width > 4.0 && size.height > 4.0 {
++            self.fgramCancelProgressLayer.frame = CGRect(origin: CGPoint(), size: size)
++            self.fgramCancelProgressLayer.path = UIBezierPath(ovalIn: CGRect(origin: CGPoint(), size: size).insetBy(dx: 2.0, dy: 2.0)).cgPath
++        }
+         
+         var sendSlowmodeTimerTimestamp: (duration: Int32, timestamp: Int32)?
+         if let slowmodeState = interfaceState.slowmodeState {
+@@ -739,7 +812,10 @@
+     
+     public func updateAccessibility() {
+         self.accessibilityTraits = .button
+-        if !self.stopButtonIcon.alpha.isZero {
++        if self.fgramCancelSendActive {
++            self.accessibilityLabel = "Отменить отправку"
++            self.accessibilityHint = nil
++        } else if !self.stopButtonIcon.alpha.isZero {
+             self.accessibilityLabel = self.strings.VoiceOver_Chat_Stop
+             self.accessibilityHint = nil
+         } else if !self.micButton.alpha.isZero {
+diff --git a/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift b/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift
+--- a/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift
++++ b/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift
+@@ -472,6 +472,8 @@
+     
+     public var ignoreInputStateUpdates: Bool = false
+     private var ignoreChatInputTextNodeDidUpdateText: Bool = false
++    public var fgramCancelSendPressed: (() -> Void)?
++    private var fgramDraftSaveWorkItem: DispatchWorkItem?
+     
+     override public var context: AccountContext? {
+         didSet {
+@@ -1131,6 +1133,7 @@
+         
+         self.mediaActionButtons.expandMediaInputButton.addTarget(self, action: #selector(self.expandButtonPressed), for: .touchUpInside)
+         self.mediaActionButtons.stopButton.addTarget(self, action: #selector(self.stopButtonPressed), for: .touchUpInside)
++        self.mediaActionButtons.fgramCancelSendButton.addTarget(self, action: #selector(self.fgramCancelSendButtonPressed), for: .touchUpInside)
+         self.mediaActionButtons.expandMediaInputButtonBackgroundView.alpha = 0.0
+         
+         self.searchLayoutClearButton.highligthedChanged = { [weak self] highlighted in
+@@ -4831,6 +4834,81 @@
+             self.interfaceInteraction?.updateTextInputStateAndMode({ _, inputMode in return (inputTextState, inputMode) })
+             self.interfaceInteraction?.updateInputLanguage({ _ in return self.richTextInputNode?.primaryLanguage })
+             self.updateTextNodeText(animated: true)
++            self.fgramScheduleDraftSave()
++        }
++    }
++
++    private func fgramScheduleDraftSave() {
++        self.fgramDraftSaveWorkItem?.cancel()
++        let rawText = self.richTextInputNode?.text ?? ""
++        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
++        guard !trimmed.isEmpty,
++              let state = self.presentationInterfaceState,
++              let peerId = state.chatLocation.peerId else {
++            return
++        }
++        let peerIntId = peerId.id._internalGetInt64Value()
++        let title: String
++        if let peer = state.renderedPeer?.peer {
++            if let user = peer as? TelegramUser {
++                let parts = [user.firstName, user.lastName].compactMap { $0 }.filter { !$0.isEmpty }
++                title = parts.isEmpty ? (user.username.map { "@\($0)" } ?? peer.debugDisplayTitle) : parts.joined(separator: " ")
++            } else {
++                title = peer.debugDisplayTitle
++            }
++        } else {
++            title = "Чат \(peerIntId)"
++        }
++        let item = DispatchWorkItem {
++            FgramDraftHistoryStore.shared.recordDraft(peerId: peerIntId, chatTitle: title, text: rawText)
++        }
++        self.fgramDraftSaveWorkItem = item
++        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: item)
++    }
++
++    @objc private func fgramCancelSendButtonPressed() {
++        self.hapticFeedback.impact(.light)
++        self.fgramCancelSendPressed?()
++    }
++
++    public func setFgramCancelSend(_ active: Bool, duration: TimeInterval = 1.8) {
++        let color = self.presentationInterfaceState?.theme.chat.inputPanel.panelControlColor ?? .white
++        self.mediaActionButtons.setFgramCancelSend(active, duration: duration, accentColor: color)
++        self.requestLayout(transition: .animated(duration: 0.16, curve: .easeInOut))
++    }
++
++    private func fgramPresentDraftHistoryPicker() {
++        let peerId = self.presentationInterfaceState?.chatLocation.peerId?.id._internalGetInt64Value()
++        let peerDrafts = peerId.map { FgramDraftHistoryStore.shared.drafts(for: $0) } ?? []
++        let allDrafts = FgramDraftHistoryStore.shared.allDrafts()
++        let items = !peerDrafts.isEmpty ? peerDrafts : Array(allDrafts.prefix(10))
++
++        let sheet = UIAlertController(
++            title: "История черновиков",
++            message: items.isEmpty ? "Сохранённых черновиков пока нет." : "Выберите текст для вставки в поле ввода",
++            preferredStyle: .actionSheet
++        )
++        for entry in items.prefix(8) {
++            let clean = entry.text.replacingOccurrences(of: "\n", with: " ")
++            let snippet = clean.count > 44 ? String(clean.prefix(44)) + "…" : clean
++            let label = peerDrafts.isEmpty ? "\(entry.chatTitle): \(snippet)" : snippet
++            sheet.addAction(UIAlertAction(title: label, style: .default) { [weak self] _ in
++                self?.interfaceInteraction?.updateTextInputStateAndMode { _, mode in
++                    let attr = NSAttributedString(string: entry.text)
++                    return (ChatTextInputState(inputText: attr), mode)
++                }
++            })
++        }
++        sheet.addAction(UIAlertAction(title: "Закрыть", style: .cancel))
++        if let popover = sheet.popoverPresentationController {
++            popover.sourceView = self.view
++            popover.sourceRect = CGRect(x: self.bounds.midX, y: self.bounds.midY, width: 1.0, height: 1.0)
++        }
++        if let window = self.view.window, var top = window.rootViewController {
++            while let presented = top.presentedViewController {
++                top = presented
++            }
++            top.present(sheet, animated: true)
+         }
+     }
+     
+@@ -5567,8 +5645,10 @@
+         // The mic button's press handling begins on touch-*down* (micButtonInteractionBegan),
+         // so a touch that lands on it can arm a recording before the Stop tap resolves —
+         // stacking stopButton on top is not enough on its own.
+-        self.mediaActionButtons.stopButton.isHidden = !displayStop
+-        self.mediaActionButtons.micButton.isUserInteractionEnabled = !displayStop
++        let displayCancel = self.mediaActionButtons.fgramCancelSendActive
++        self.mediaActionButtons.stopButton.isHidden = !displayStop || displayCancel
++        self.mediaActionButtons.fgramCancelSendButton.isHidden = !displayCancel
++        self.mediaActionButtons.micButton.isUserInteractionEnabled = !displayStop && !displayCancel
+ 
+         if displayStop {
+             let alphaTransition = ComponentTransition(alphaTransition)
+@@ -5578,6 +5658,15 @@
+             alphaTransition.setAlpha(view: self.mediaActionButtons.stopButtonIcon, alpha: 1.0)
+             
+             ComponentTransition(transition).setScale(view: self.mediaActionButtons.stopButtonIcon, scale: 1.0)
++            ComponentTransition(transition).setScale(view: self.mediaActionButtons.micButton, scale: 0.001)
++            ComponentTransition(transition).setScale(view: self.mediaActionButtons.micButtonTintMaskView, scale: 0.001)
++        } else if displayCancel {
++            let alphaTransition = ComponentTransition(alphaTransition)
++            alphaTransition.setAlpha(view: self.mediaActionButtons.micButton, alpha: 0.0)
++            alphaTransition.setAlpha(view: self.mediaActionButtons.micButtonBackgroundView, alpha: 1.0)
++            alphaTransition.setAlpha(view: self.mediaActionButtons.micButtonTintMaskView, alpha: 0.0)
++            alphaTransition.setAlpha(view: self.mediaActionButtons.stopButtonIcon, alpha: 0.0)
++            ComponentTransition(transition).setScale(view: self.mediaActionButtons.stopButtonIcon, scale: 0.001)
+             ComponentTransition(transition).setScale(view: self.mediaActionButtons.micButton, scale: 0.001)
+             ComponentTransition(transition).setScale(view: self.mediaActionButtons.micButtonTintMaskView, scale: 0.001)
+         } else if hideMicButton || (mediaInputIsActive && !hideExpandMediaInput) {
+@@ -6011,6 +6100,10 @@
+             let formatMenu = UIMenu(title: self.strings?.TextFormat_Format ?? "Format", image: nil, children: children)
+             actions.insert(formatMenu, at: 1)
+         }
++        let draftAction = UIAction(title: "Черновики", image: UIImage(systemName: "clock.arrow.circlepath")) { [weak self] _ in
++            self?.fgramPresentDraftHistoryPicker()
++        }
++        actions.append(draftAction)
+         return UIMenu(children: actions)
+     }
+ 
+@@ -6093,6 +6186,9 @@
+         var elements = defaultElements.filter { ($0 as? UIMenu)?.identifier != UIMenu.Identifier("org.telegram.RichTextEditor.format") }
+         let insertIndex = min(1, elements.count)
+         elements.insert(formatMenu, at: insertIndex)
++        elements.append(UIAction(title: "Черновики", image: UIImage(systemName: "clock.arrow.circlepath")) { [weak self] _ in
++            self?.fgramPresentDraftHistoryPicker()
++        })
+         return elements
+     }
+ 
+diff --git a/submodules/TelegramUI/Sources/ChatControllerNode.swift b/submodules/TelegramUI/Sources/ChatControllerNode.swift
+--- a/submodules/TelegramUI/Sources/ChatControllerNode.swift
++++ b/submodules/TelegramUI/Sources/ChatControllerNode.swift
+@@ -403,6 +403,8 @@
+     
+     private var ignoreUpdateHeight = false
+     private var overrideUpdateTextInputHeightTransition: ContainedViewLayoutTransition?
++    private var fgramPendingSendWorkItem: DispatchWorkItem?
++    private var fgramPendingSendCommit: (() -> Void)?
+     
+     private var animateInAsOverlayCompletion: (() -> Void)?
+     private var dismissAsOverlayCompletion: (() -> Void)?
+@@ -5545,7 +5547,18 @@
+         }
+     }
+ 
++    func fgramFlushPendingSend() {
++        self.fgramPendingSendWorkItem?.cancel()
++        self.fgramPendingSendWorkItem = nil
++        if let commit = self.fgramPendingSendCommit {
++            self.fgramPendingSendCommit = nil
++            (self.inputPanelNode as? ChatTextInputPanelNode)?.setFgramCancelSend(false, duration: 0.0)
++            commit()
++        }
++    }
++
+     func sendCurrentMessage(silentPosting: Bool? = nil, scheduleTime: Int32? = nil, repeatPeriod: Int32? = nil, postpone: Bool = false, messageEffect: ChatSendMessageEffect? = nil, sendWithoutFormatting: Bool = false, completion: @escaping () -> Void = {}) {
++        self.fgramFlushPendingSend()
+         guard let textInputPanelNode = self.inputPanelNode as? ChatTextInputPanelNode else {
+             return
+         }
+@@ -6048,7 +6061,83 @@
+                         }
+                     })
+                 } else {
+-                    doSend(nil)
++                    let canDelayCancel = FgramExtraSettingsStore.shared.cancelSendDelayEnabled
++                        && !postpone
++                        && scheduleTime == nil
++                        && repeatPeriod == nil
++                        && self.chatPresentationInterfaceState.interfaceState.editMessage == nil
++                        && self.chatPresentationInterfaceState.interfaceState.postSuggestionState == nil
++                        && !messages.isEmpty
++                    if canDelayCancel, case .standard(.default) = self.chatPresentationInterfaceState.mode {
++                        let savedInputState = textInputPanelNode.inputTextState
++                        let savedReply = self.chatPresentationInterfaceState.interfaceState.replyMessageSubject
++                        let savedForwardIds = self.chatPresentationInterfaceState.interfaceState.forwardMessageIds
++                        let savedForwardOptions = self.chatPresentationInterfaceState.interfaceState.forwardOptionsState
++                        let savedDisablePreviews = self.chatPresentationInterfaceState.interfaceState.composeDisableUrlPreviews
++                        let savedSendEffect = self.chatPresentationInterfaceState.interfaceState.sendMessageEffect
++
++                        self.ignoreUpdateHeight = true
++                        textInputPanelNode.text = ""
++                        self.requestUpdateChatInterfaceState(.immediate, true, { state in
++                            var state = state
++                            state = state.withUpdatedComposeInputState(ChatTextInputState())
++                            state = state.withUpdatedReplyMessageSubject(nil)
++                            state = state.withUpdatedSendMessageEffect(nil)
++                            state = state.withUpdatedForwardMessageIds(nil)
++                            state = state.withUpdatedForwardOptionsState(nil)
++                            state = state.withUpdatedComposeDisableUrlPreviews([])
++                            return state
++                        })
++                        self.ignoreUpdateHeight = false
++
++                        let commitSend: () -> Void = { [weak self] in
++                            guard let self else {
++                                return
++                            }
++                            let _ = self.sendMessages(messages, silentPosting, scheduleTime, repeatPeriod, messages.count > 1, postpone)
++                            (self.inputPanelNode as? ChatTextInputPanelNode)?.textMessageEnqueued()
++                            completion()
++                        }
++
++                        self.fgramPendingSendCommit = commitSend
++                        textInputPanelNode.fgramCancelSendPressed = { [weak self] in
++                            guard let self else {
++                                return
++                            }
++                            self.fgramPendingSendWorkItem?.cancel()
++                            self.fgramPendingSendWorkItem = nil
++                            self.fgramPendingSendCommit = nil
++                            (self.inputPanelNode as? ChatTextInputPanelNode)?.setFgramCancelSend(false, duration: 0.0)
++                            self.requestUpdateChatInterfaceState(.immediate, true, { state in
++                                var state = state
++                                state = state.withUpdatedEffectiveInputState(savedInputState)
++                                state = state.withUpdatedReplyMessageSubject(savedReply)
++                                state = state.withUpdatedForwardMessageIds(savedForwardIds)
++                                state = state.withUpdatedForwardOptionsState(savedForwardOptions)
++                                state = state.withUpdatedComposeDisableUrlPreviews(savedDisablePreviews)
++                                state = state.withUpdatedSendMessageEffect(savedSendEffect)
++                                return state
++                            })
++                        }
++                        textInputPanelNode.setFgramCancelSend(true, duration: 1.8)
++
++                        let workItem = DispatchWorkItem { [weak self] in
++                            guard let self else {
++                                return
++                            }
++                            self.fgramPendingSendWorkItem = nil
++                            guard let pendingCommit = self.fgramPendingSendCommit else {
++                                return
++                            }
++                            self.fgramPendingSendCommit = nil
++                            (self.inputPanelNode as? ChatTextInputPanelNode)?.setFgramCancelSend(false, duration: 0.0)
++                            pendingCommit()
++                        }
++                        self.fgramPendingSendWorkItem = workItem
++                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8, execute: workItem)
++                    } else {
++                        doSend(nil)
++                    }
+                 }
+             }
+         }
+diff --git a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift b/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
+--- a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
++++ b/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
+@@ -1,6 +1,7 @@
+ import Foundation
+ import UIKit
+ import TelegramCore
++import FgramCore
+ import AsyncDisplayKit
+ import Display
+ import UIKit
+@@ -1799,6 +1800,31 @@
+                 })))
+             }
+         }
++
++        if let firstMessage = messages.first, !firstMessage.flags.contains(.Sending), !firstMessage.flags.contains(.Failed) {
++            let fgramPeerId = firstMessage.id.peerId.id._internalGetInt64Value()
++            let fgramThreadId = chatPresentationInterfaceState.chatLocation.threadId
++            let fgramNs = Int32(firstMessage.id.namespace)
++            let fgramMsgId = firstMessage.id.id
++            let isLocallyPinned = FgramLocalPinsStore.shared.isPinned(
++                peerId: fgramPeerId,
++                threadId: fgramThreadId,
++                namespace: fgramNs,
++                id: fgramMsgId
++            )
++            let localPinTitle = isLocallyPinned ? "Открепить локально" : "Закрепить локально"
++            let localPinIcon = isLocallyPinned ? "Chat/Context Menu/Unpin" : "Chat/Context Menu/Pin"
++            actions.append(.action(ContextMenuActionItem(text: localPinTitle, icon: { theme in
++                return generateTintedImage(image: UIImage(bundleImageName: localPinIcon), color: theme.actionSheet.primaryTextColor)
++            }, action: { _, f in
++                if isLocallyPinned {
++                    FgramLocalPinsStore.shared.unpin(peerId: fgramPeerId, threadId: fgramThreadId, namespace: fgramNs, id: fgramMsgId)
++                } else {
++                    FgramLocalPinsStore.shared.pin(peerId: fgramPeerId, threadId: fgramThreadId, namespace: fgramNs, id: fgramMsgId)
++                }
++                f(.dismissWithoutContent)
++            })))
++        }
+         
+         if let activePoll, messages[0].forwardInfo == nil {
+             var canStopPoll = false
+diff --git a/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift b/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift
+--- a/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift
++++ b/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift
+@@ -4,6 +4,7 @@
+ import Display
+ import AsyncDisplayKit
+ import TelegramCore
++import FgramCore
+ import SafariServices
+ import MobileCoreServices
+ import Intents
+@@ -3351,6 +3352,24 @@
+                 guard let peer = strongSelf.presentationInterfaceState.renderedPeer?.peer else {
+                     return
+                 }
++
++                let fgramThreadId = strongSelf.chatLocation.threadId
++                let fgramPeerId = peer.id.id._internalGetInt64Value()
++                if FgramLocalPinsStore.shared.isPinned(
++                    peerId: fgramPeerId,
++                    threadId: fgramThreadId,
++                    namespace: Int32(id.namespace),
++                    id: id.id
++                ) {
++                    FgramLocalPinsStore.shared.unpin(
++                        peerId: fgramPeerId,
++                        threadId: fgramThreadId,
++                        namespace: Int32(id.namespace),
++                        id: id.id
++                    )
++                    contextController?.dismiss(completion: nil)
++                    return
++                }
+                 
+                 if strongSelf.canManagePin() {
+                     let action: () -> Void = {
+diff --git a/submodules/TelegramUI/Sources/ChatController.swift b/submodules/TelegramUI/Sources/ChatController.swift
+--- a/submodules/TelegramUI/Sources/ChatController.swift
++++ b/submodules/TelegramUI/Sources/ChatController.swift
+@@ -7493,19 +7493,67 @@
+                 }
+             }
+             
++            let localPinTrigger = Signal<Void, NoError> { subscriber in
++                subscriber.putNext(Void())
++                let observer = NotificationCenter.default.addObserver(forName: .fgramLocalPinsDidChange, object: nil, queue: .main) { notification in
++                    if let changedPeer = notification.object as? NSNumber {
++                        if changedPeer.int64Value == peerId.id._internalGetInt64Value() {
++                            subscriber.putNext(Void())
++                        }
++                    } else {
++                        subscriber.putNext(Void())
++                    }
++                }
++                return ActionDisposable {
++                    NotificationCenter.default.removeObserver(observer)
++                }
++            }
++            let localPinnedMessages: Signal<[Message], NoError> = localPinTrigger
++            |> mapToSignal { _ -> Signal<[Message], NoError> in
++                let entries = FgramLocalPinsStore.shared.pinnedEntries(peerId: peerId.id._internalGetInt64Value(), threadId: threadId)
++                if entries.isEmpty {
++                    return .single([])
++                }
++                let ids = entries.map { MessageId(peerId: peerId, namespace: $0.namespace, id: $0.id) }
++                return context.account.postbox.transaction { transaction -> [Message] in
++                    var loaded: [Message] = []
++                    for msgId in ids {
++                        if let msg = transaction.getMessage(msgId) {
++                            loaded.append(msg)
++                        }
++                    }
++                    return loaded
++                }
++            }
++
+             topPinnedMessage = combineLatest(queue: .mainQueue(),
+                 adjustedReplyHistory,
+                 topMessage,
+-                referenceMessage ?? .single(nil)
++                referenceMessage ?? .single(nil),
++                localPinnedMessages
+             )
+-            |> map { pinnedMessages, topMessage, referenceMessage -> TopPinnedMessageState in
++            |> map { rawPinnedMessages, topMessage, referenceMessage, localMessages -> TopPinnedMessageState in
++                if rawPinnedMessages.isLoading && localMessages.isEmpty {
++                    return .unresolved
++                }
++                var mergedRaw: [Message] = rawPinnedMessages.messages.map(\.message)
++                var seenIds = Set(mergedRaw.map(\.id))
++                for localMsg in localMessages where !seenIds.contains(localMsg.id) {
++                    seenIds.insert(localMsg.id)
++                    mergedRaw.append(localMsg)
++                }
++                if mergedRaw.isEmpty {
++                    return .resolved(nil)
++                }
++                mergedRaw.sort { $0.id < $1.id }
++                var pinnedMessages = rawPinnedMessages
++                pinnedMessages.messages = mergedRaw.enumerated().map { idx, msg in
++                    PinnedHistory.PinnedMessage(message: msg, index: idx)
++                }
++                pinnedMessages.totalCount = max(rawPinnedMessages.totalCount, mergedRaw.count)
++
+                 var message: ChatPinnedMessage?
+-                
+-                let topMessageId: MessageId
+-                if pinnedMessages.messages.isEmpty {
+-                    return pinnedMessages.isLoading ? .unresolved : .resolved(nil)
+-                }
+-                topMessageId = topMessage?.message.id ?? pinnedMessages.messages[pinnedMessages.messages.count - 1].message.id
++                let topMessageId: MessageId = pinnedMessages.messages[pinnedMessages.messages.count - 1].message.id
+                 
+                 if case let .ready(referenceMessage) = referenceMessage, referenceMessage.isScrolled, !pinnedMessages.messages.isEmpty, referenceMessage.id == pinnedMessages.messages[0].message.id, let topMessage = topMessage {
+                     var index = topMessage.index
+@@ -8224,6 +8272,9 @@
+     
+     override public func viewWillDisappear(_ animated: Bool) {
+         super.viewWillDisappear(animated)
++        if self.isNodeLoaded {
++            self.chatDisplayNode.fgramFlushPendingSend()
++        }
+         self.forwardSideListAppearance(.willDisappear, animated: animated)
+ 
+         self.walletTransferAnimationsVisible = false
+@@ -8298,6 +8349,16 @@
+             return
+         }
+         
++        let fgramDraftText = self.presentationInterfaceState.interfaceState.composeInputState.inputText.string
++        if !fgramDraftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
++            let title: String
++            if let peer = self.presentationInterfaceState.renderedPeer?.peer {
++                title = EnginePeer(peer).displayTitle(strings: self.presentationData.strings, displayOrder: self.presentationData.nameDisplayOrder)
++            } else {
++                title = "Чат \(peerId.id._internalGetInt64Value())"
++            }
++            FgramDraftHistoryStore.shared.recordDraft(peerId: peerId.id._internalGetInt64Value(), chatTitle: title, text: fgramDraftText)
++        }
+         let timestamp = Int32(Date().timeIntervalSince1970)
+         var interfaceState = self.presentationInterfaceState.interfaceState.withUpdatedTimestamp(timestamp)
+         if includeScrollState {

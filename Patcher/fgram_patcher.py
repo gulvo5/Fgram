@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fgram Patcher — desktop monochrome Bento UI + auto-updater + CLI."""
+"""Fgram Patcher — standalone desktop monochrome Bento UI + Pi API client + IPA builder."""
 
 from __future__ import annotations
 
@@ -24,6 +24,7 @@ from typing import Any
 from ipa_patcher import inspect_ipa, patch_ipa, sha256_file
 
 BASE_DIR = Path(__file__).resolve().parent
+REPO_CATALOG_DIR = BASE_DIR.parent / "Catalog"
 CONFIG_PATH = BASE_DIR / "config.json"
 EXAMPLE_CONFIG_PATH = BASE_DIR / "config.example.json"
 UI_DIR = BASE_DIR / "ui"
@@ -36,6 +37,7 @@ STATE: dict[str, Any] = {
     "lastCheckedAt": None,
     "lastError": None,
     "latestRelease": None,
+    "plugins": [],
     "taskStatus": "idle",
     "taskProgress": 0,
     "taskMessage": "Готов к работе",
@@ -80,31 +82,57 @@ def save_config(new_cfg: dict[str, Any]) -> dict[str, Any]:
     return cfg
 
 
+def load_local_catalog() -> list[dict[str, Any]]:
+    cat_file = REPO_CATALOG_DIR / "catalog.json"
+    if not cat_file.is_file():
+        return []
+    try:
+        return json.loads(cat_file.read_text(encoding="utf-8")).get("plugins", [])
+    except Exception:
+        return []
+
+
 def check_server_updates() -> dict[str, Any]:
     cfg = load_config()
     server_url = str(cfg.get("serverUrl", "")).rstrip("/")
     api_key = str(cfg.get("apiKey", "")).strip()
     now_str = time.strftime("%Y-%m-%d %H:%M:%S")
 
+    plugins_list = load_local_catalog()
+
     if not server_url or not api_key or api_key.startswith("REPLACE_"):
         with STATE_LOCK:
             STATE["serverOnline"] = False
             STATE["lastCheckedAt"] = now_str
-            STATE["lastError"] = "Укажите API ключ в config.json или в настройках патчера"
+            STATE["lastError"] = "Укажите API ключ сервера обновлений"
+            STATE["plugins"] = plugins_list
         return dict(STATE)
 
     try:
         req = urllib.request.Request(
             f"{server_url}/api/v1/releases/latest",
-            headers={"X-API-Key": api_key, "User-Agent": "FgramPatcher/1.0"},
+            headers={"X-API-Key": api_key, "User-Agent": "FgramPatcher/2.0"},
         )
         with urllib.request.urlopen(req, timeout=10) as resp:
             data = json.loads(resp.read().decode("utf-8"))
+
+        # Fetch server plugin catalog if reachable
+        try:
+            creq = urllib.request.Request(
+                f"{server_url}/api/v1/plugins/catalog",
+                headers={"X-API-Key": api_key, "User-Agent": "FgramPatcher/2.0"},
+            )
+            with urllib.request.urlopen(creq, timeout=6) as cresp:
+                plugins_list = json.loads(cresp.read().decode("utf-8")).get("plugins", plugins_list)
+        except Exception:
+            pass
+
         with STATE_LOCK:
             STATE["serverOnline"] = True
             STATE["lastCheckedAt"] = now_str
             STATE["lastError"] = None
             STATE["latestRelease"] = data
+            STATE["plugins"] = plugins_list
     except urllib.error.HTTPError as exc:
         msg = f"HTTP {exc.code}"
         try:
@@ -112,12 +140,12 @@ def check_server_updates() -> dict[str, Any]:
             msg = err_body.get("message") or err_body.get("error") or msg
         except Exception:
             pass
-        # 404 no_release means server IS online, just no release uploaded yet
         online = exc.code == 404
         with STATE_LOCK:
             STATE["serverOnline"] = online
             STATE["lastCheckedAt"] = now_str
             STATE["lastError"] = msg
+            STATE["plugins"] = plugins_list
             if online:
                 STATE["latestRelease"] = None
     except Exception as exc:
@@ -125,7 +153,26 @@ def check_server_updates() -> dict[str, Any]:
             STATE["serverOnline"] = False
             STATE["lastCheckedAt"] = now_str
             STATE["lastError"] = str(exc)
+            STATE["plugins"] = plugins_list
     return dict(STATE)
+
+
+def trigger_pi_sync() -> dict[str, Any]:
+    cfg = load_config()
+    server_url = str(cfg.get("serverUrl", "")).rstrip("/")
+    api_key = str(cfg.get("apiKey", "")).strip()
+    if not server_url or not api_key:
+        raise RuntimeError("Сначала укажите URL сервера и API ключ")
+    req = urllib.request.Request(
+        f"{server_url}/api/v1/sync-github",
+        data=b"{}",
+        method="POST",
+        headers={"X-API-Key": api_key, "User-Agent": "FgramPatcher/2.0"},
+    )
+    with urllib.request.urlopen(req, timeout=180) as resp:
+        res = json.loads(resp.read().decode("utf-8"))
+    check_server_updates()
+    return res
 
 
 def prune_cache(keep_file: Path) -> None:
@@ -150,7 +197,10 @@ def download_from_server(variant: str) -> Path:
 
     variants = latest.get("variants") or {}
     if variant not in variants:
-        raise RuntimeError(f"Вариант '{variant}' отсутствует в текущем релизе")
+        fallback = "full" if "full" in variants else next(iter(variants), None)
+        if not fallback:
+            raise RuntimeError(f"Вариант '{variant}' отсутствует в текущем релизе")
+        variant = fallback
 
     v_info = variants[variant]
     filename = v_info["filename"]
@@ -161,12 +211,12 @@ def download_from_server(variant: str) -> Path:
     if cached_path.is_file() and expected_sha and sha256_file(cached_path) == expected_sha:
         with STATE_LOCK:
             STATE["taskProgress"] = 70
-            STATE["taskMessage"] = f"Используется актуальный кэш {filename}"
+            STATE["taskMessage"] = f"Используется кэш базы {filename}"
         prune_cache(cached_path)
         return cached_path
 
     url = f"{server_url}/api/v1/download/{variant}"
-    req = urllib.request.Request(url, headers={"X-API-Key": api_key, "User-Agent": "FgramPatcher/1.0"})
+    req = urllib.request.Request(url, headers={"X-API-Key": api_key, "User-Agent": "FgramPatcher/2.0"})
     tmp_path = cached_path.with_suffix(".ipa.part")
 
     with STATE_LOCK:
@@ -196,6 +246,46 @@ def download_from_server(variant: str) -> Path:
     return cached_path
 
 
+def _resolve_plugins_bytes(plugin_ids: list[str]) -> tuple[dict[str, bytes], list[str]]:
+    if not plugin_ids:
+        return {}, []
+    cfg = load_config()
+    server_url = str(cfg.get("serverUrl", "")).rstrip("/")
+    api_key = str(cfg.get("apiKey", "")).strip()
+
+    with STATE_LOCK:
+        catalog = list(STATE.get("plugins") or [])
+    if not catalog:
+        catalog = load_local_catalog()
+    by_id = {p["id"]: p for p in catalog if isinstance(p, dict) and "id" in p}
+
+    result: dict[str, bytes] = {}
+    loaded_ids: list[str] = []
+    for pid in plugin_ids:
+        entry = by_id.get(pid)
+        if not entry:
+            continue
+        fname = os.path.basename(str(entry.get("file", "")))
+        if not fname.endswith(".js"):
+            continue
+        local_file = REPO_CATALOG_DIR / "plugins" / fname
+        if local_file.is_file():
+            result[fname] = local_file.read_bytes()
+            loaded_ids.append(pid)
+        elif server_url and api_key:
+            try:
+                req = urllib.request.Request(
+                    f"{server_url}/api/v1/plugins/file/{urllib.parse.quote(fname)}",
+                    headers={"X-API-Key": api_key},
+                )
+                with urllib.request.urlopen(req, timeout=15) as resp:
+                    result[fname] = resp.read()
+                loaded_ids.append(pid)
+            except Exception:
+                pass
+    return result, loaded_ids
+
+
 def run_download_and_patch(params: dict[str, Any]) -> dict[str, Any]:
     ensure_runtime_dirs()
     profile = params.get("profile", "lite")
@@ -203,8 +293,17 @@ def run_download_and_patch(params: dict[str, Any]) -> dict[str, Any]:
     local_path_raw = (params.get("localPath") or "").strip()
     display_name = (params.get("displayName") or "").strip() or None
     bundle_id = (params.get("bundleId") or "").strip() or None
+    icon_preset = (params.get("iconPreset") or "default").strip().lower() or "default"
     remove_extensions = params.get("removeExtensions") or []
     strip_watch = params.get("stripWatch")
+    plugin_ids = params.get("pluginIds") or []
+
+    cfg = load_config()
+    fgram_defaults = params.get("fgramDefaults") or {}
+    if not isinstance(fgram_defaults, dict):
+        fgram_defaults = {}
+    if cfg.get("apiKey"):
+        fgram_defaults["serverApiKey"] = str(cfg["apiKey"])
 
     with STATE_LOCK:
         STATE["taskStatus"] = "working"
@@ -212,15 +311,23 @@ def run_download_and_patch(params: dict[str, Any]) -> dict[str, Any]:
         STATE["taskMessage"] = "Подготовка..."
 
     try:
+        bundled_plugins, loaded_plugin_ids = _resolve_plugins_bytes([str(x) for x in plugin_ids])
+        if loaded_plugin_ids:
+            fgram_defaults["enabledPluginIds"] = loaded_plugin_ids
+
         if source_mode == "local":
             if not local_path_raw:
                 raise RuntimeError("Укажите путь к локальному .ipa файлу")
             source_ipa = Path(local_path_raw)
         else:
-            # Download full base if user chose custom extension stripping or full;
-            # download lite directly if pure lite without re-naming, or download full and patch locally.
-            needs_custom_plist = bool(display_name or bundle_id)
-            if profile == "lite" and not needs_custom_plist:
+            needs_custom = bool(
+                display_name
+                or bundle_id
+                or (icon_preset != "default")
+                or fgram_defaults
+                or bundled_plugins
+            )
+            if profile == "lite" and not needs_custom:
                 source_ipa = download_from_server("lite")
             else:
                 source_ipa = download_from_server("full")
@@ -228,7 +335,7 @@ def run_download_and_patch(params: dict[str, Any]) -> dict[str, Any]:
         with STATE_LOCK:
             STATE["taskStatus"] = "patching"
             STATE["taskProgress"] = 78
-            STATE["taskMessage"] = "Патчинг IPA..."
+            STATE["taskMessage"] = "Патчинг и упаковка IPA..."
 
         meta = inspect_ipa(source_ipa)
         ver = meta.get("version") or "13.5"
@@ -236,7 +343,6 @@ def run_download_and_patch(params: dict[str, Any]) -> dict[str, Any]:
         safe_name = "".join(c for c in (display_name or "Fgram") if c.isalnum() or c in "-_") or "Fgram"
         out_path = OUTPUT_DIR / f"{safe_name}-{ver}-{suffix}.ipa"
 
-        # Clean older output files matching same suffix/name to save disk
         for old in OUTPUT_DIR.glob("*.ipa"):
             if old != out_path:
                 old.unlink(missing_ok=True)
@@ -249,6 +355,9 @@ def run_download_and_patch(params: dict[str, Any]) -> dict[str, Any]:
             strip_watch=strip_watch,
             display_name=display_name,
             bundle_id=bundle_id,
+            icon_preset=icon_preset,
+            fgram_defaults=fgram_defaults or None,
+            bundled_plugins=bundled_plugins or None,
         )
 
         with STATE_LOCK:
@@ -343,6 +452,14 @@ class PatcherUIHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200, state)
             return
 
+        if path == "/local-api/sync-pi":
+            try:
+                res = trigger_pi_sync()
+                self._send_json(200, {"sync": res, "state": check_server_updates()})
+            except Exception as exc:
+                self._send_json(502, {"error": str(exc)})
+            return
+
         if path == "/local-api/save-config":
             updated = save_config(body)
             state = check_server_updates()
@@ -389,10 +506,11 @@ def open_app_window(url: str) -> None:
             Path(os.environ.get("PROGRAMFILES(X86)", "")) / "Microsoft/Edge/Application/msedge.exe",
             Path(os.environ.get("PROGRAMFILES", "")) / "Microsoft/Edge/Application/msedge.exe",
             Path(os.environ.get("PROGRAMFILES", "")) / "Google/Chrome/Application/chrome.exe",
+            Path(os.environ.get("PROGRAMFILES(X86)", "")) / "Google/Chrome/Application/chrome.exe",
         ]
         for exe in candidates:
             if exe.is_file():
-                subprocess.Popen([str(exe), f"--app={url}", "--window-size=620,860"])
+                subprocess.Popen([str(exe), f"--app={url}", "--window-size=640,900"])
                 return
     webbrowser.open(url)
 
@@ -402,12 +520,18 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Fgram IPA Patcher")
     parser.add_argument("--cli", action="store_true", help="Run without opening GUI window")
     parser.add_argument("--check", action="store_true", help="Check server updates and exit")
+    parser.add_argument("--sync", action="store_true", help="Ask Pi server to sync latest GitHub release")
     parser.add_argument("--profile", choices=["full", "lite"], help="Patch profile")
     parser.add_argument("--ipa", help="Local IPA path (optional, defaults to Pi update server)")
     parser.add_argument("--name", help="Custom app display name")
     parser.add_argument("--bundle-id", help="Custom bundle identifier")
+    parser.add_argument("--icon", default="default", help="Default icon preset: default, black, white, chrome, obsidian, ice")
     parser.add_argument("--port", type=int, default=0, help="Local UI HTTP port (0 = auto)")
     args = parser.parse_args()
+
+    if args.sync:
+        print(json.dumps(trigger_pi_sync(), ensure_ascii=False, indent=2))
+        return 0
 
     if args.check:
         print(json.dumps(check_server_updates(), ensure_ascii=False, indent=2))
@@ -421,6 +545,7 @@ def main() -> int:
                 "localPath": args.ipa or "",
                 "displayName": args.name or "",
                 "bundleId": args.bundle_id or "",
+                "iconPreset": args.icon or "default",
             }
         )
         print(json.dumps(res, ensure_ascii=False, indent=2))

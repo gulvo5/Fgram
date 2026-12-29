@@ -21,6 +21,11 @@ final class FgramSwitchControl: UIControl {
     init(isOn: Bool = false) {
         self.isOn = isOn
         super.init(frame: CGRect(x: 0, y: 0, width: 52, height: 30))
+        self.translatesAutoresizingMaskIntoConstraints = false
+        self.widthAnchor.constraint(equalToConstant: 52).isActive = true
+        self.heightAnchor.constraint(equalToConstant: 30).isActive = true
+        self.setContentHuggingPriority(.required, for: .horizontal)
+        self.setContentCompressionResistancePriority(.required, for: .horizontal)
         self.setupViews()
         self.updateAppearance(animated: false)
     }

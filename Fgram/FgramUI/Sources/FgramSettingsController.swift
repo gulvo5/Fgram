@@ -3,27 +3,19 @@ import Display
 import FgramCore
 import UIKit
 
-/// Main Fgram settings tab screen in monochrome Bento layout (modeled on user's reference screenshots).
+/// Main Fgram settings tab with 3D swallow emblem, clean grouped bento columns, and search.
 public final class FgramSettingsController: ViewController, UISearchBarDelegate {
-    private let accountTitle: String
-    private let accountHandle: String
-
     private let scrollView = UIScrollView()
     private let rootStack = UIStackView()
 
     private let closeButton = UIButton(type: .system)
-    private let accountPill = UIView()
-    private let accountPillLabel = UILabel()
     private let themeToggleButton = UIButton(type: .system)
     private let searchField = UISearchBar()
 
     private let heroContainer = UIView()
-    private let heroMark = UILabel()
-    private let heroTitle = UILabel()
-    private let heroSubtitle = UILabel()
+    private let swift3DView = FgramSwift3DView(frame: CGRect(x: 0, y: 0, width: 116, height: 116))
 
-    private let sectionsHeaderLabel = UILabel()
-    private let otherHeaderLabel = UILabel()
+    private var sectionHeaders: [UILabel] = []
     private let bentoContainer = UIStackView()
     private let searchResultsContainer = UIStackView()
     private let footerLabel = UILabel()
@@ -33,11 +25,9 @@ public final class FgramSettingsController: ViewController, UISearchBarDelegate 
     private var quickCardGhost: FgramBentoTileView?
     private var quickCardDeleted: FgramBentoTileView?
     private var quickCardEdited: FgramBentoTileView?
-    private var quickCardExif: FgramBentoTileView?
+    private var quickCardCancelSend: FgramBentoTileView?
 
-    public init(accountTitle: String = "Fgram", accountHandle: String = "@fgram") {
-        self.accountTitle = accountTitle
-        self.accountHandle = accountHandle
+    public init(accountTitle: String = "", accountHandle: String = "") {
         super.init(navigationBarPresentationData: nil)
         self.navigationPresentation = .default
     }
@@ -84,19 +74,14 @@ public final class FgramSettingsController: ViewController, UISearchBarDelegate 
             self.rootStack.bottomAnchor.constraint(equalTo: self.scrollView.contentLayoutGuide.bottomAnchor, constant: -24),
         ])
 
-        // 1. Search bar at the very top + compact nav pill row (per user spec)
         self.setupTopHeaderAndSearch()
-
-        // 2. Centered Fgram mark & 3-tile quick links (Channel, Chat, Source)
         self.setupHeroAndQuickLinks()
 
-        // 3. Search results container (visible only while searching)
         self.searchResultsContainer.axis = .vertical
         self.searchResultsContainer.spacing = 8
         self.searchResultsContainer.isHidden = true
         self.rootStack.addArrangedSubview(self.searchResultsContainer)
 
-        // 4. Bento grid (Quick toggles, Monochrome preset, Разделы, Другое)
         self.bentoContainer.axis = .vertical
         self.bentoContainer.spacing = 12
         self.rootStack.addArrangedSubview(self.bentoContainer)
@@ -117,19 +102,8 @@ public final class FgramSettingsController: ViewController, UISearchBarDelegate 
         self.closeButton.heightAnchor.constraint(equalToConstant: 38).isActive = true
         self.closeButton.addTarget(self, action: #selector(self.handleClose), for: .touchUpInside)
 
-        self.accountPill.layer.cornerRadius = 19
-        self.accountPill.layer.borderWidth = 1
-        self.accountPillLabel.text = "\(self.accountTitle) · \(self.accountHandle)"
-        self.accountPillLabel.font = UIFont.systemFont(ofSize: 13.5, weight: .semibold)
-        self.accountPillLabel.textAlignment = .center
-        self.accountPillLabel.translatesAutoresizingMaskIntoConstraints = false
-        self.accountPill.addSubview(self.accountPillLabel)
-        NSLayoutConstraint.activate([
-            self.accountPill.heightAnchor.constraint(equalToConstant: 38),
-            self.accountPillLabel.leadingAnchor.constraint(equalTo: self.accountPill.leadingAnchor, constant: 14),
-            self.accountPillLabel.trailingAnchor.constraint(equalTo: self.accountPill.trailingAnchor, constant: -14),
-            self.accountPillLabel.centerYAnchor.constraint(equalTo: self.accountPill.centerYAnchor),
-        ])
+        let spacer = UIView()
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
         self.themeToggleButton.setImage(UIImage(systemName: "circle.lefthalf.filled", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)), for: .normal)
         self.themeToggleButton.layer.cornerRadius = 19
@@ -140,12 +114,12 @@ public final class FgramSettingsController: ViewController, UISearchBarDelegate 
         self.themeToggleButton.addTarget(self, action: #selector(self.cycleThemeStyle), for: .touchUpInside)
 
         topRow.addArrangedSubview(self.closeButton)
-        topRow.addArrangedSubview(self.accountPill)
+        topRow.addArrangedSubview(spacer)
         topRow.addArrangedSubview(self.themeToggleButton)
         self.rootStack.addArrangedSubview(topRow)
 
         self.searchField.searchBarStyle = .minimal
-        self.searchField.placeholder = "Поиск по настройкам Fgram"
+        self.searchField.placeholder = "Поиск по настройкам"
         self.searchField.delegate = self
         self.searchField.layer.cornerRadius = 16
         self.searchField.layer.cornerCurve = .continuous
@@ -154,34 +128,14 @@ public final class FgramSettingsController: ViewController, UISearchBarDelegate 
     }
 
     private func setupHeroAndQuickLinks() {
-        self.heroMark.text = "F"
-        self.heroMark.textAlignment = .center
-        self.heroMark.font = UIFont.systemFont(ofSize: 28, weight: .black)
-        self.heroMark.layer.cornerRadius = 18
-        self.heroMark.layer.cornerCurve = .continuous
-        self.heroMark.clipsToBounds = true
-
-        self.heroTitle.text = "Fgram"
-        self.heroTitle.font = UIFont.systemFont(ofSize: 30, weight: .bold)
-        self.heroTitle.textAlignment = .center
-
-        self.heroSubtitle.text = "13.5 · Monochrome Minimalist"
-        self.heroSubtitle.font = UIFont.systemFont(ofSize: 13.5, weight: .medium)
-        self.heroSubtitle.textAlignment = .center
-
-        let stack = UIStackView(arrangedSubviews: [self.heroMark, self.heroTitle, self.heroSubtitle])
-        stack.axis = .vertical
-        stack.alignment = .center
-        stack.spacing = 4
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        self.heroContainer.addSubview(stack)
+        self.swift3DView.translatesAutoresizingMaskIntoConstraints = false
+        self.heroContainer.addSubview(self.swift3DView)
         NSLayoutConstraint.activate([
-            self.heroMark.widthAnchor.constraint(equalToConstant: 56),
-            self.heroMark.heightAnchor.constraint(equalToConstant: 56),
-            stack.topAnchor.constraint(equalTo: self.heroContainer.topAnchor, constant: 4),
-            stack.bottomAnchor.constraint(equalTo: self.heroContainer.bottomAnchor, constant: -4),
-            stack.leadingAnchor.constraint(equalTo: self.heroContainer.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: self.heroContainer.trailingAnchor),
+            self.swift3DView.widthAnchor.constraint(equalToConstant: 118),
+            self.swift3DView.heightAnchor.constraint(equalToConstant: 118),
+            self.swift3DView.centerXAnchor.constraint(equalTo: self.heroContainer.centerXAnchor),
+            self.swift3DView.topAnchor.constraint(equalTo: self.heroContainer.topAnchor, constant: 4),
+            self.swift3DView.bottomAnchor.constraint(equalTo: self.heroContainer.bottomAnchor, constant: -4),
         ])
         self.rootStack.addArrangedSubview(self.heroContainer)
 
@@ -217,14 +171,28 @@ public final class FgramSettingsController: ViewController, UISearchBarDelegate 
         return tile
     }
 
+    private func addColumnGroupHeader(_ text: String) {
+        let label = UILabel()
+        label.text = text
+        label.font = UIFont.systemFont(ofSize: 18, weight: .bold)
+        self.sectionHeaders.append(label)
+        self.bentoContainer.addArrangedSubview(label)
+    }
+
+    private func addTwoColumnRow(_ left: UIView, _ right: UIView) {
+        let row = UIStackView()
+        row.axis = .horizontal
+        row.spacing = 10
+        row.distribution = .fillEqually
+        row.addArrangedSubview(left)
+        row.addArrangedSubview(right)
+        self.bentoContainer.addArrangedSubview(row)
+    }
+
     private func setupBentoContent() {
         let s = FgramSettingsStore.shared.current()
 
-        // 2x2 quick toggle grid (matching screenshot #3)
-        let quickRow1 = UIStackView()
-        quickRow1.axis = .horizontal
-        quickRow1.distribution = .fillEqually
-        quickRow1.spacing = 10
+        self.addColumnGroupHeader("Быстрые функции")
 
         let ghostTile = FgramBentoTileView(
             title: "Призрак",
@@ -249,14 +217,7 @@ public final class FgramSettingsController: ViewController, UISearchBarDelegate 
         deletedTile.heightAnchor.constraint(equalToConstant: 118).isActive = true
         self.quickCardGhost = ghostTile
         self.quickCardDeleted = deletedTile
-        quickRow1.addArrangedSubview(ghostTile)
-        quickRow1.addArrangedSubview(deletedTile)
-        self.bentoContainer.addArrangedSubview(quickRow1)
-
-        let quickRow2 = UIStackView()
-        quickRow2.axis = .horizontal
-        quickRow2.distribution = .fillEqually
-        quickRow2.spacing = 10
+        self.addTwoColumnRow(ghostTile, deletedTile)
 
         let editedTile = FgramBentoTileView(
             title: "История правок",
@@ -269,137 +230,103 @@ public final class FgramSettingsController: ViewController, UISearchBarDelegate 
         )
         editedTile.heightAnchor.constraint(equalToConstant: 118).isActive = true
 
-        let exifTile = FgramBentoTileView(
-            title: "Без EXIF",
-            subtitle: "Чистые медиа",
-            symbolName: "camera.metering.none",
+        let cancelSendTile = FgramBentoTileView(
+            title: "Отмена отправки",
+            subtitle: "Крестик на 1.8 с",
+            symbolName: "xmark.circle",
             hasToggle: true,
-            isOn: s.camera.stripMetadata,
-            onToggle: { v in FgramSettingsStore.shared.update { $0.camera.stripMetadata = v } },
-            onTap: { [weak self] in self?.openSection(.camera, title: "Настройка камеры") }
-        )
-        exifTile.heightAnchor.constraint(equalToConstant: 118).isActive = true
-        self.quickCardEdited = editedTile
-        self.quickCardExif = exifTile
-        quickRow2.addArrangedSubview(editedTile)
-        quickRow2.addArrangedSubview(exifTile)
-        self.bentoContainer.addArrangedSubview(quickRow2)
-        self.tileViews.append(contentsOf: [ghostTile, deletedTile, editedTile, exifTile])
-
-        // Monochrome palette switcher card (matching "Оформление" card in screenshot #3)
-        self.bentoContainer.addArrangedSubview(self.makeAppearanceCard())
-
-        // "Разделы" asymmetric bento block (matching screenshot #2)
-        self.sectionsHeaderLabel.text = "Разделы"
-        self.sectionsHeaderLabel.font = UIFont.systemFont(ofSize: 22, weight: .bold)
-        self.bentoContainer.addArrangedSubview(self.sectionsHeaderLabel)
-
-        let topBento = UIStackView()
-        topBento.axis = .horizontal
-        topBento.spacing = 10
-        topBento.distribution = .fillEqually
-
-        let leftTall = FgramBentoTileView(
-            title: "Внешний вид",
-            subtitle: "Ч/Б темы, обводка, прозрачность",
-            symbolName: "circle.lefthalf.filled",
-            onTap: { [weak self] in self?.openSection(.appearance, title: "Внешний вид") }
-        )
-        leftTall.heightAnchor.constraint(equalToConstant: 196).isActive = true
-
-        let rightStack = UIStackView()
-        rightStack.axis = .vertical
-        rightStack.spacing = 10
-        rightStack.distribution = .fillEqually
-
-        let messagesCard = FgramBentoTileView(
-            title: "Сообщения",
-            subtitle: "Удалённые, скорость, стикеры",
-            symbolName: "bubble.left.and.bubble.right",
+            isOn: FgramExtraSettingsStore.shared.cancelSendDelayEnabled,
+            onToggle: { v in FgramExtraSettingsStore.shared.cancelSendDelayEnabled = v },
             onTap: { [weak self] in self?.openSection(.messages, title: "Сообщения") }
         )
-        let profilesCard = FgramBentoTileView(
-            title: "Профили",
-            subtitle: "ID, DC, скрытие номера",
-            symbolName: "person.crop.rectangle",
-            onTap: { [weak self] in self?.openSection(.profiles, title: "Профили") }
-        )
-        rightStack.addArrangedSubview(messagesCard)
-        rightStack.addArrangedSubview(profilesCard)
+        cancelSendTile.heightAnchor.constraint(equalToConstant: 118).isActive = true
+        self.quickCardEdited = editedTile
+        self.quickCardCancelSend = cancelSendTile
+        self.addTwoColumnRow(editedTile, cancelSendTile)
+        self.tileViews.append(contentsOf: [ghostTile, deletedTile, editedTile, cancelSendTile])
 
-        topBento.addArrangedSubview(leftTall)
-        topBento.addArrangedSubview(rightStack)
-        self.bentoContainer.addArrangedSubview(topBento)
-        self.tileViews.append(contentsOf: [leftTall, messagesCard, profilesCard])
+        self.bentoContainer.addArrangedSubview(self.makeAppearanceCard())
 
-        // Full-width featured card: Plugins
-        let pluginsWide = FgramBentoTileView(
-            title: "Плагины",
-            subtitle: "JavaScriptCore движок и JSON-каталог",
-            symbolName: "terminal",
-            onTap: { [weak self] in self?.push(FgramPluginsController()) }
-        )
-        pluginsWide.heightAnchor.constraint(equalToConstant: 96).isActive = true
-        self.bentoContainer.addArrangedSubview(pluginsWide)
-        self.tileViews.append(pluginsWide)
+        // Column Group 1: Privacy & Navigation
+        self.addColumnGroupHeader("Приватность и интерфейс")
+        let row1A = FgramBentoTileView(title: "Режим призрака", subtitle: "Статусы и чтение", symbolName: "eye.slash", onTap: { [weak self] in
+            self?.openSection(.ghost, title: "Режим призрака")
+        })
+        let row1B = FgramBentoTileView(title: "Профили", subtitle: "ID, DC, скрытие", symbolName: "person.crop.rectangle", onTap: { [weak self] in
+            self?.openSection(.profiles, title: "Профили")
+        })
+        row1A.heightAnchor.constraint(equalToConstant: 108).isActive = true
+        row1B.heightAnchor.constraint(equalToConstant: 108).isActive = true
+        self.addTwoColumnRow(row1A, row1B)
 
-        // Remaining 2-column section pairs
-        let pairs: [(FgramSectionId, String, String, String, FgramSectionId, String, String, String)] = [
-            (.tabs, "Вкладки", "Таббар, поиск, высота", "rectangle.bottomthird.inset.filled", .folders, "Папки", "Позиция, все чаты", "folder"),
-            (.chatList, "Список чатов", "Компактность, свайпы", "list.bullet.rectangle", .stories, "Сторисы", "Шторка и репосты", "circle.dashed"),
-            (.camera, "Камера", "PiP, задняя, без EXIF", "camera", .voice, "Голосовые", "Apple Speech, микрофон", "waveform"),
-        ]
-        for pair in pairs {
-            let row = UIStackView()
-            row.axis = .horizontal
-            row.spacing = 10
-            row.distribution = .fillEqually
+        let row2A = FgramBentoTileView(title: "Вкладки", subtitle: "Таббар и поиск", symbolName: "rectangle.bottomthird.inset.filled", onTap: { [weak self] in
+            self?.openSection(.tabs, title: "Вкладки")
+        })
+        let row2B = FgramBentoTileView(title: "Папки", subtitle: "Позиция, все чаты", symbolName: "folder", onTap: { [weak self] in
+            self?.openSection(.folders, title: "Папки")
+        })
+        row2A.heightAnchor.constraint(equalToConstant: 108).isActive = true
+        row2B.heightAnchor.constraint(equalToConstant: 108).isActive = true
+        self.addTwoColumnRow(row2A, row2B)
+        self.tileViews.append(contentsOf: [row1A, row1B, row2A, row2B])
 
-            let a = FgramBentoTileView(title: pair.1, subtitle: pair.2, symbolName: pair.3, onTap: { [weak self] in
-                self?.openSection(pair.0, title: pair.1)
-            })
-            let b = FgramBentoTileView(title: pair.5, subtitle: pair.6, symbolName: pair.7, onTap: { [weak self] in
-                self?.openSection(pair.4, title: pair.5)
-            })
-            a.heightAnchor.constraint(equalToConstant: 112).isActive = true
-            b.heightAnchor.constraint(equalToConstant: 112).isActive = true
-            row.addArrangedSubview(a)
-            row.addArrangedSubview(b)
-            self.bentoContainer.addArrangedSubview(row)
-            self.tileViews.append(contentsOf: [a, b])
-        }
+        // Column Group 2: Chats & Media
+        self.addColumnGroupHeader("Чаты, медиа и сообщения")
+        let row3A = FgramBentoTileView(title: "Сообщения", subtitle: "Удалённые, отмена", symbolName: "bubble.left.and.bubble.right", onTap: { [weak self] in
+            self?.openSection(.messages, title: "Сообщения")
+        })
+        let row3B = FgramBentoTileView(title: "Список чатов", subtitle: "Компактность, свайпы", symbolName: "list.bullet.rectangle", onTap: { [weak self] in
+            self?.openSection(.chatList, title: "Список чатов")
+        })
+        row3A.heightAnchor.constraint(equalToConstant: 108).isActive = true
+        row3B.heightAnchor.constraint(equalToConstant: 108).isActive = true
+        self.addTwoColumnRow(row3A, row3B)
 
-        // "Другое" section (matching screenshot #1)
-        self.otherHeaderLabel.text = "Другое"
-        self.otherHeaderLabel.font = UIFont.systemFont(ofSize: 22, weight: .bold)
-        self.bentoContainer.addArrangedSubview(self.otherHeaderLabel)
+        let row4A = FgramBentoTileView(title: "Камера", subtitle: "PiP, зум, без EXIF", symbolName: "camera", onTap: { [weak self] in
+            self?.openSection(.camera, title: "Настройка камеры")
+        })
+        let row4B = FgramBentoTileView(title: "Голосовые", subtitle: "Apple Speech, мик", symbolName: "waveform", onTap: { [weak self] in
+            self?.openSection(.voice, title: "Голосовые")
+        })
+        row4A.heightAnchor.constraint(equalToConstant: 108).isActive = true
+        row4B.heightAnchor.constraint(equalToConstant: 108).isActive = true
+        self.addTwoColumnRow(row4A, row4B)
 
-        let otherRow = UIStackView()
-        otherRow.axis = .horizontal
-        otherRow.spacing = 10
-        otherRow.distribution = .fillEqually
+        let row5A = FgramBentoTileView(title: "Сторисы", subtitle: "Шторка и репосты", symbolName: "circle.dashed", onTap: { [weak self] in
+            self?.openSection(.stories, title: "Сторисы")
+        })
+        let row5B = FgramBentoTileView(title: "Внешний вид", subtitle: "Обводка, прозрачность", symbolName: "circle.lefthalf.filled", onTap: { [weak self] in
+            self?.openSection(.appearance, title: "Внешний вид")
+        })
+        row5A.heightAnchor.constraint(equalToConstant: 108).isActive = true
+        row5B.heightAnchor.constraint(equalToConstant: 108).isActive = true
+        self.addTwoColumnRow(row5A, row5B)
+        self.tileViews.append(contentsOf: [row3A, row3B, row4A, row4B, row5A, row5B])
 
-        let exportTile = FgramBentoTileView(
-            title: "Экспорт конфига",
-            subtitle: "Поделиться JSON",
-            symbolName: "square.and.arrow.up",
-            onTap: { [weak self] in self?.exportConfig() }
-        )
-        exportTile.heightAnchor.constraint(equalToConstant: 102).isActive = true
+        // Column Group 3: Extensions, Drafts & Tools
+        self.addColumnGroupHeader("Расширения и инструменты")
+        let pluginsTile = FgramBentoTileView(title: "Плагины", subtitle: "JavaScriptCore каталог", symbolName: "terminal", onTap: { [weak self] in
+            self?.push(FgramPluginsController())
+        })
+        let draftsTile = FgramBentoTileView(title: "Черновики", subtitle: "История по чатам", symbolName: "clock.arrow.circlepath", onTap: { [weak self] in
+            self?.push(FgramDraftsController())
+        })
+        pluginsTile.heightAnchor.constraint(equalToConstant: 104).isActive = true
+        draftsTile.heightAnchor.constraint(equalToConstant: 104).isActive = true
+        self.addTwoColumnRow(pluginsTile, draftsTile)
 
-        let resetTile = FgramBentoTileView(
-            title: "Сброс настроек",
-            subtitle: "Вернуть стандарт",
-            symbolName: "arrow.counterclockwise",
-            onTap: { [weak self] in self?.confirmReset() }
-        )
-        resetTile.heightAnchor.constraint(equalToConstant: 102).isActive = true
-        otherRow.addArrangedSubview(exportTile)
-        otherRow.addArrangedSubview(resetTile)
-        self.bentoContainer.addArrangedSubview(otherRow)
-        self.tileViews.append(contentsOf: [exportTile, resetTile])
+        let exportTile = FgramBentoTileView(title: "Экспорт конфига", subtitle: "Поделиться JSON", symbolName: "square.and.arrow.up", onTap: { [weak self] in
+            self?.exportConfig()
+        })
+        let resetTile = FgramBentoTileView(title: "Сброс настроек", subtitle: "Вернуть стандарт", symbolName: "arrow.counterclockwise", onTap: { [weak self] in
+            self?.confirmReset()
+        })
+        exportTile.heightAnchor.constraint(equalToConstant: 100).isActive = true
+        resetTile.heightAnchor.constraint(equalToConstant: 100).isActive = true
+        self.addTwoColumnRow(exportTile, resetTile)
+        self.tileViews.append(contentsOf: [pluginsTile, draftsTile, exportTile, resetTile])
 
-        self.footerLabel.text = "Fgram 13.5 · Monochrome Build"
+        self.footerLabel.text = "13.5"
         self.footerLabel.font = UIFont.systemFont(ofSize: 12.5, weight: .medium)
         self.footerLabel.textAlignment = .center
         self.bentoContainer.addArrangedSubview(self.footerLabel)
@@ -422,7 +349,7 @@ public final class FgramSettingsController: ViewController, UISearchBarDelegate 
         segRow.spacing = 8
         segRow.distribution = .fillEqually
 
-        let labels = ["Система", "Светлая", "AMOLED"]
+        let labels = ["Серый", "Светлая", "AMOLED"]
         for (idx, label) in labels.enumerated() {
             let btn = UIButton(type: .system)
             btn.setTitle(label, for: .normal)
@@ -486,14 +413,15 @@ public final class FgramSettingsController: ViewController, UISearchBarDelegate 
     }
 
     private func confirmReset() {
-        let alert = UIAlertController(title: "Сбросить настройки Fgram?", message: "Все параметры вернутся к исходным значениям.", preferredStyle: .alert)
+        let alert = UIAlertController(title: "Сбросить настройки?", message: "Все параметры вернутся к исходным значениям.", preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Отмена", style: .cancel))
         alert.addAction(UIAlertAction(title: "Сбросить", style: .destructive) { [weak self] _ in
             FgramSettingsStore.shared.update { $0 = FgramSettings() }
+            FgramExtraSettingsStore.shared.cancelSendDelayEnabled = true
             self?.quickCardGhost?.setToggleState(false)
             self?.quickCardDeleted?.setToggleState(false)
             self?.quickCardEdited?.setToggleState(false)
-            self?.quickCardExif?.setToggleState(true)
+            self?.quickCardCancelSend?.setToggleState(true)
             self?.applyPalette()
         })
         self.present(alert, animated: true)
@@ -511,21 +439,14 @@ public final class FgramSettingsController: ViewController, UISearchBarDelegate 
             btn.tintColor = p.primaryText
             btn.layer.borderColor = p.hairlineBorder.cgColor
         }
-        self.accountPill.backgroundColor = p.cardSurface
-        self.accountPill.layer.borderColor = p.hairlineBorder.cgColor
-        self.accountPillLabel.textColor = p.primaryText
 
         self.searchField.backgroundColor = p.cardSurface
         self.searchField.searchTextField.textColor = p.primaryText
         self.searchField.searchTextField.tintColor = p.accent
 
-        self.heroMark.backgroundColor = p.accent
-        self.heroMark.textColor = p.accentForeground
-        self.heroTitle.textColor = p.primaryText
-        self.heroSubtitle.textColor = p.secondaryText
-
-        self.sectionsHeaderLabel.textColor = p.primaryText
-        self.otherHeaderLabel.textColor = p.primaryText
+        for header in self.sectionHeaders {
+            header.textColor = p.primaryText
+        }
         self.footerLabel.textColor = p.secondaryText
 
         if let card = self.bentoContainer.viewWithTag(501) {
@@ -570,7 +491,7 @@ public final class FgramSettingsController: ViewController, UISearchBarDelegate 
                 subtitle: "Раздел: \(self.sectionDisplayName(item.section))",
                 symbolName: "magnifyingglass",
                 onTap: { [weak self] in
-                    self?.openSection(item.section, title: self?.sectionDisplayName(item.section) ?? "Fgram")
+                    self?.openSection(item.section, title: self?.sectionDisplayName(item.section) ?? "Настройки")
                 }
             )
             tile.heightAnchor.constraint(equalToConstant: 78).isActive = true

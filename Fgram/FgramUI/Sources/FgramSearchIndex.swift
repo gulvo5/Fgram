@@ -91,6 +91,8 @@ public enum FgramSearchIndex {
         FgramSearchableItem(id: "msg_photo_q", section: .messages, title: "Качество фотографий", keywords: ["качество", "фото"]),
         FgramSearchableItem(id: "msg_sticker_size", section: .messages, title: "Размер стикеров", keywords: ["стикеры", "размер"]),
         FgramSearchableItem(id: "msg_sticker_time", section: .messages, title: "Отображать время отправки на стикере", keywords: ["стикер", "время"]),
+        FgramSearchableItem(id: "msg_cancel_send", section: .messages, title: "Отмена отправки сообщения", keywords: ["отмена", "отправка", "крестик"]),
+        FgramSearchableItem(id: "msg_draft_history", section: .messages, title: "История черновиков", keywords: ["черновики", "история", "draft"]),
         FgramSearchableItem(id: "msg_enter_send", section: .messages, title: "Отправлять сообщение по кнопке Ввод", keywords: ["enter", "ввод", "клавиатура"]),
         FgramSearchableItem(id: "msg_save_ttl", section: .messages, title: "Сохранять одноразовые сообщения", keywords: ["одноразовые", "сохранить"]),
         FgramSearchableItem(id: "msg_counter", section: .messages, title: "Счётчик символов в сообщениях", keywords: ["счетчик", "символы"]),

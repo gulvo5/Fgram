@@ -3,51 +3,34 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Fgram — IPA Patcher & Updates</title>
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Fgram Patcher" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="apple-touch-icon" href="/icon.svg" />
+  <title>Fgram Patcher</title>
   <style>
     :root {
-      --bg: #f6f6f7;
-      --surface: #ffffff;
-      --surface-muted: #ededf0;
-      --border: rgba(10, 10, 12, 0.08);
-      --text: #0a0a0c;
-      --text-muted: #6c6c72;
-      --accent: #0a0a0c;
-      --accent-fg: #ffffff;
+      --bg: #969696;
+      --surface: #A4A4A4;
+      --surface-alt: #B2B2B2;
+      --border: rgba(255, 255, 255, 0.22);
+      --text: #111113;
+      --text-muted: rgba(17, 17, 19, 0.65);
+      --btn: #FFFFFF;
+      --btn-fg: #111113;
       --radius: 22px;
       --radius-sm: 14px;
     }
-    @media (prefers-color-scheme: dark) {
-      :root {
-        --bg: #000000;
-        --surface: #111113;
-        --surface-muted: #1b1b1f;
-        --border: rgba(255, 255, 255, 0.1);
-        --text: #f5f5f7;
-        --text-muted: #8e8e93;
-        --accent: #ffffff;
-        --accent-fg: #000000;
-      }
-    }
     [data-theme="dark"] {
-      --bg: #000000;
-      --surface: #111113;
-      --surface-muted: #1b1b1f;
-      --border: rgba(255, 255, 255, 0.1);
-      --text: #f5f5f7;
-      --text-muted: #8e8e93;
-      --accent: #ffffff;
-      --accent-fg: #000000;
-    }
-    [data-theme="light"] {
-      --bg: #f6f6f7;
-      --surface: #ffffff;
-      --surface-muted: #ededf0;
-      --border: rgba(10, 10, 12, 0.08);
-      --text: #0a0a0c;
-      --text-muted: #6c6c72;
-      --accent: #0a0a0c;
-      --accent-fg: #ffffff;
+      --bg: #0B0B0D;
+      --surface: #16161A;
+      --surface-alt: #222227;
+      --border: rgba(255, 255, 255, 0.12);
+      --text: #F5F5F7;
+      --text-muted: #8E8E93;
+      --btn: #FFFFFF;
+      --btn-fg: #111113;
     }
     * { box-sizing: border-box; }
     body {
@@ -56,39 +39,23 @@
       color: var(--text);
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", system-ui, sans-serif;
       -webkit-font-smoothing: antialiased;
-      padding: 20px 16px 48px;
+      padding: calc(env(safe-area-inset-top, 0px) + 18px) 16px 48px;
     }
-    .wrap { max-width: 540px; margin: 0 auto; display: grid; gap: 12px; }
-    .topbar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      padding: 4px 2px;
-    }
+    .wrap { max-width: 560px; margin: 0 auto; display: grid; gap: 12px; }
+    .topbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
     .brand { display: flex; align-items: center; gap: 10px; }
-    .logo {
-      width: 38px;
-      height: 38px;
-      border-radius: 12px;
-      background: var(--accent);
-      color: var(--accent-fg);
-      display: grid;
-      place-items: center;
-      font-weight: 800;
-      font-size: 18px;
-      letter-spacing: -0.04em;
-    }
+    .logo { width: 42px; height: 42px; border-radius: 13px; overflow: hidden; flex-shrink: 0; }
+    .logo img { width: 100%; height: 100%; display: block; }
     .brand-title { font-weight: 700; font-size: 19px; letter-spacing: -0.03em; }
-    .brand-sub { font-size: 13px; color: var(--text-muted); }
+    .brand-sub { font-size: 12.5px; color: var(--text-muted); }
     .icon-btn {
       border: 1px solid var(--border);
       background: var(--surface);
       color: var(--text);
       border-radius: 999px;
-      height: 36px;
-      padding: 0 14px;
-      font-size: 13px;
+      height: 34px;
+      padding: 0 13px;
+      font-size: 12.5px;
       font-weight: 600;
       cursor: pointer;
     }
@@ -97,30 +64,28 @@
       border: 1px solid var(--border);
       border-radius: var(--radius);
       padding: 16px;
+      display: grid;
+      gap: 10px;
     }
-    .search-row {
-      display: flex;
-      gap: 8px;
-      align-items: center;
-    }
-    input[type="password"], input[type="text"] {
+    .row { display: flex; gap: 8px; align-items: center; }
+    input[type="password"], input[type="text"], select {
       width: 100%;
-      background: var(--surface-muted);
+      background: var(--surface-alt);
       border: 1px solid var(--border);
       color: var(--text);
       border-radius: var(--radius-sm);
-      padding: 11px 14px;
+      padding: 10px 13px;
       font-size: 14px;
       outline: none;
     }
     .btn {
       border: none;
-      background: var(--accent);
-      color: var(--accent-fg);
+      background: var(--btn);
+      color: var(--btn-fg);
       border-radius: var(--radius-sm);
       padding: 11px 16px;
       font-size: 14px;
-      font-weight: 600;
+      font-weight: 700;
       cursor: pointer;
       white-space: nowrap;
       text-decoration: none;
@@ -130,192 +95,288 @@
       gap: 8px;
     }
     .btn.secondary {
-      background: var(--surface-muted);
+      background: var(--surface-alt);
       color: var(--text);
       border: 1px solid var(--border);
     }
     .btn:disabled { opacity: 0.45; cursor: not-allowed; }
-    .bento {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 10px;
-    }
+    .bento { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
     .tile {
-      position: relative;
       background: var(--surface);
       border: 1.5px solid var(--border);
       border-radius: var(--radius);
-      padding: 16px;
+      padding: 15px;
       cursor: pointer;
       text-align: left;
       color: var(--text);
-      transition: transform 0.16s ease, border-color 0.16s ease;
+      transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease;
     }
     .tile:active { transform: scale(0.985); }
     .tile.active {
-      border-color: var(--accent);
-      background: var(--surface-muted);
+      border-color: var(--btn);
+      background: var(--surface-alt);
     }
-    .tile-title { font-size: 16px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 4px; }
-    .tile-desc { font-size: 13px; color: var(--text-muted); line-height: 1.35; }
-    .tile-meta { margin-top: 12px; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
-    .section-title {
-      font-size: 15px;
-      font-weight: 700;
-      letter-spacing: -0.02em;
-      margin: 6px 2px 0;
+    .tile-title { font-size: 15.5px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 4px; }
+    .tile-desc { font-size: 12.5px; color: var(--text-muted); line-height: 1.35; }
+    .tile-meta { margin-top: 10px; font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .section-title { font-size: 13.5px; font-weight: 700; letter-spacing: -0.01em; margin: 4px 4px 0; color: var(--text); }
+    .field label { display: block; font-size: 12px; color: var(--text-muted); margin-bottom: 5px; font-weight: 600; }
+    .toggle-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      font-size: 14px;
+      padding: 4px 0;
+    }
+    .toggle-row input[type="checkbox"] {
+      width: 20px;
+      height: 20px;
+      accent-color: #FFFFFF;
+      flex-shrink: 0;
     }
     .kv {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      padding: 10px 0;
+      padding: 8px 0;
       border-bottom: 1px solid var(--border);
-      font-size: 14px;
+      font-size: 13.5px;
     }
     .kv:last-child { border-bottom: none; padding-bottom: 0; }
     .kv-label { color: var(--text-muted); }
     .mono { font-variant-numeric: tabular-nums; font-weight: 600; }
-    .status { font-size: 13px; color: var(--text-muted); margin-top: 8px; }
-    @media (max-width: 480px) {
-      .bento { grid-template-columns: 1fr; }
-    }
+    .status { font-size: 12.5px; color: var(--text-muted); }
+    .plugin-list { display: grid; gap: 6px; }
+    @media (max-width: 480px) { .bento { grid-template-columns: 1fr; } }
   </style>
 </head>
 <body>
   <main class="wrap">
     <header class="topbar">
       <div class="brand">
-        <div class="logo">F</div>
+        <div class="logo"><img src="/icon.svg" alt="Fgram" /></div>
         <div>
           <div class="brand-title">Fgram Patcher</div>
-          <div class="brand-sub">iOS 13.5 Monochrome Mod</div>
+          <div class="brand-sub">Raspberry Pi · iPhone & Desktop</div>
         </div>
       </div>
-      <button class="icon-btn" id="themeBtn" type="button">Тема</button>
+      <div class="row">
+        <button class="icon-btn" id="syncBtn" type="button">Синк</button>
+        <button class="icon-btn" id="themeBtn" type="button">Тема</button>
+      </div>
     </header>
 
     <section class="card">
-      <div class="search-row">
+      <div class="row">
         <input id="apiKeyInput" type="password" placeholder="API ключ сервера обновлений" autocomplete="off" />
-        <button class="btn" id="connectBtn" type="button">Обновить</button>
+        <button class="btn" id="connectBtn" type="button">Войти</button>
       </div>
-      <div class="status" id="statusText">Введите API ключ для проверки актуального релиза.</div>
+      <div class="status" id="statusText">Введите API ключ. На iPhone можно добавить страницу на экран «Домой».</div>
     </section>
 
-    <div class="section-title">Профиль сборки</div>
+    <div class="section-title">1. Профиль сборки IPA</div>
     <section class="bento">
-      <button class="tile active" id="tileFull" type="button">
-        <div class="tile-title">Full (с виджетами)</div>
-        <div class="tile-desc">Виджеты + Share Extension. Для ESign, Feather, KSign, Scarlet.</div>
+      <button class="tile" id="tileFull" type="button">
+        <div class="tile-title">С виджетами (Full)</div>
+        <div class="tile-desc">WidgetExtension и ShareExtension. Для ESign, Feather, KSign, Scarlet.</div>
         <div class="tile-meta" id="fullMeta">—</div>
       </button>
-      <button class="tile" id="tileLite" type="button">
-        <div class="tile-title">Lite (без виджетов)</div>
-        <div class="tile-desc">Без PlugIns и Watch. Для AltStore, SideStore, Sideloadly.</div>
+      <button class="tile active" id="tileLite" type="button">
+        <div class="tile-title">Без виджетов (Lite)</div>
+        <div class="tile-desc">Без PlugIns и Watch для бесплатного Apple ID (AltStore, SideStore, Sideloadly).</div>
         <div class="tile-meta" id="liteMeta">—</div>
       </button>
     </section>
+
+    <div class="section-title">2. Кастомизация IPA</div>
+    <section class="card">
+      <div class="bento">
+        <div class="field">
+          <label>Название</label>
+          <input id="displayName" type="text" value="Fgram" placeholder="Fgram" />
+        </div>
+        <div class="field">
+          <label>Bundle ID (опционально)</label>
+          <input id="bundleId" type="text" placeholder="Без изменения" />
+        </div>
+      </div>
+      <div class="bento">
+        <div class="field">
+          <label>Тема по умолчанию</label>
+          <select id="themeStyle">
+            <option value="monochromeSystem">Серый #969696</option>
+            <option value="monochromeLight">Светлая</option>
+            <option value="monochromeAmoled">AMOLED</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Иконка по умолчанию</label>
+          <select id="iconPreset">
+            <option value="default">Black (стандарт)</option>
+            <option value="white">White</option>
+            <option value="chrome">Chrome</option>
+            <option value="obsidian">Obsidian</option>
+            <option value="ice">Ice</option>
+          </select>
+        </div>
+      </div>
+      <label class="toggle-row"><span>Отмена отправки (X) по умолчанию</span><input id="optCancelSend" type="checkbox" checked /></label>
+      <label class="toggle-row"><span>Скрыть шторку сторис</span><input id="optHideStories" type="checkbox" /></label>
+      <label class="toggle-row"><span>Показывать удалённые сообщения</span><input id="optShowDeleted" type="checkbox" /></label>
+      <label class="toggle-row"><span>Скрывать свой онлайн</span><input id="optHideOnline" type="checkbox" /></label>
+    </section>
+
+    <div class="section-title" id="pluginsLabel" style="display:none;">3. Вшить плагины JS</div>
+    <section class="card plugin-list" id="pluginsCard" style="display:none;"></section>
 
     <section class="card">
       <div class="kv"><span class="kv-label">Версия Fgram</span><span class="mono" id="relVersion">—</span></div>
       <div class="kv"><span class="kv-label">База Telegram</span><span class="mono" id="relBase">13.5</span></div>
       <div class="kv"><span class="kv-label">Обновлено</span><span class="mono" id="relDate">—</span></div>
-      <div class="kv"><span class="kv-label">SHA-256</span><span class="mono" id="relSha">—</span></div>
-      <div style="margin-top:14px; display:flex; gap:8px;">
-        <a class="btn" id="downloadBtn" href="#" style="flex:1; pointer-events:none; opacity:0.45;">Скачать IPA</a>
+      <div class="kv"><span class="kv-label">SHA-256 базы</span><span class="mono" id="relSha">—</span></div>
+      <div style="margin-top:8px; display:grid; gap:8px;">
+        <button class="btn" id="buildDownloadBtn" type="button" disabled>Собрать и скачать IPA</button>
       </div>
     </section>
   </main>
 
   <script>
-    const keyInput = document.getElementById("apiKeyInput");
-    const connectBtn = document.getElementById("connectBtn");
-    const statusText = document.getElementById("statusText");
-    const tileFull = document.getElementById("tileFull");
-    const tileLite = document.getElementById("tileLite");
-    const fullMeta = document.getElementById("fullMeta");
-    const liteMeta = document.getElementById("liteMeta");
-    const relVersion = document.getElementById("relVersion");
-    const relBase = document.getElementById("relBase");
-    const relDate = document.getElementById("relDate");
-    const relSha = document.getElementById("relSha");
-    const downloadBtn = document.getElementById("downloadBtn");
-    const themeBtn = document.getElementById("themeBtn");
-
-    let selectedVariant = "full";
+    const qs = (id) => document.getElementById(id);
+    let selectedVariant = "lite";
     let currentRelease = null;
+    let catalogPlugins = [];
 
     const savedTheme = localStorage.getItem("fgram_theme");
     if (savedTheme) document.documentElement.setAttribute("data-theme", savedTheme);
-    themeBtn.onclick = () => {
-      const curr = document.documentElement.getAttribute("data-theme") || "dark";
-      const next = curr === "dark" ? "light" : "dark";
-      document.documentElement.setAttribute("data-theme", next);
+    qs("themeBtn").onclick = () => {
+      const curr = document.documentElement.getAttribute("data-theme") || "";
+      const next = curr === "dark" ? "" : "dark";
+      if (next) document.documentElement.setAttribute("data-theme", next);
+      else document.documentElement.removeAttribute("data-theme");
       localStorage.setItem("fgram_theme", next);
     };
 
     const hashParams = new URLSearchParams(location.hash.replace(/^#/, ""));
     const savedKey = hashParams.get("key") || localStorage.getItem("fgram_api_key") || "";
-    if (savedKey) keyInput.value = savedKey;
+    if (savedKey) qs("apiKeyInput").value = savedKey;
 
     function fmtSize(bytes) {
-      if (!bytes) return "—";
-      return (bytes / (1024 * 1024)).toFixed(1) + " МБ";
+      return bytes ? (bytes / (1024 * 1024)).toFixed(1) + " МБ" : "—";
     }
 
     function renderSelection() {
-      tileFull.classList.toggle("active", selectedVariant === "full");
-      tileLite.classList.toggle("active", selectedVariant === "lite");
+      qs("tileFull").classList.toggle("active", selectedVariant === "full");
+      qs("tileLite").classList.toggle("active", selectedVariant === "lite");
+      const btn = qs("buildDownloadBtn");
       if (!currentRelease || !currentRelease.variants || !currentRelease.variants[selectedVariant]) {
-        downloadBtn.style.pointerEvents = "none";
-        downloadBtn.style.opacity = "0.45";
-        relSha.textContent = "—";
+        btn.disabled = true;
+        qs("relSha").textContent = "—";
         return;
       }
       const v = currentRelease.variants[selectedVariant];
-      relSha.textContent = v.sha256 ? v.sha256.slice(0, 16) + "…" : "—";
-      const key = encodeURIComponent(keyInput.value.trim());
-      downloadBtn.href = `/api/v1/download/${selectedVariant}?key=${key}`;
-      downloadBtn.textContent = `Скачать ${selectedVariant === "full" ? "Full" : "Lite"} IPA (${fmtSize(v.sizeBytes)})`;
-      downloadBtn.style.pointerEvents = "auto";
-      downloadBtn.style.opacity = "1";
+      qs("relSha").textContent = v.sha256 ? v.sha256.slice(0, 16) + "…" : "—";
+      btn.textContent = `Собрать и скачать ${selectedVariant === "full" ? "Full" : "Lite"} IPA (~${fmtSize(v.sizeBytes)})`;
+      btn.disabled = false;
     }
 
-    tileFull.onclick = () => { selectedVariant = "full"; renderSelection(); };
-    tileLite.onclick = () => { selectedVariant = "lite"; renderSelection(); };
+    qs("tileFull").onclick = () => { selectedVariant = "full"; renderSelection(); };
+    qs("tileLite").onclick = () => { selectedVariant = "lite"; renderSelection(); };
+
+    async function fetchCatalog(key) {
+      try {
+        const res = await fetch("/api/v1/plugins/catalog", { headers: { "X-API-Key": key } });
+        if (!res.ok) return;
+        const cat = await res.json();
+        catalogPlugins = cat.plugins || [];
+        if (catalogPlugins.length) {
+          qs("pluginsLabel").style.display = "block";
+          qs("pluginsCard").style.display = "grid";
+          qs("pluginsCard").innerHTML = catalogPlugins.map((p) => `
+            <label class="toggle-row">
+              <span>${p.name} <span class="status">v${p.version}</span></span>
+              <input type="checkbox" class="plugin-chk" value="${p.id}" />
+            </label>
+          `).join("");
+        }
+      } catch (e) {}
+    }
 
     async function fetchLatest() {
-      const key = keyInput.value.trim();
+      const key = qs("apiKeyInput").value.trim();
       if (!key) {
-        statusText.textContent = "Укажите API ключ.";
+        qs("statusText").textContent = "Укажите API ключ сервера.";
         return;
       }
       localStorage.setItem("fgram_api_key", key);
-      statusText.textContent = "Проверка обновлений…";
+      qs("statusText").textContent = "Подключение к Raspberry Pi…";
       try {
         const res = await fetch("/api/v1/releases/latest", { headers: { "X-API-Key": key } });
         const data = await res.json();
         if (!res.ok) {
           currentRelease = null;
-          statusText.textContent = data.message || "Релиз пока не загружен или ключ неверный.";
+          qs("statusText").textContent = data.message || "Релиз пока не синхронизирован — нажмите «Синк».";
           renderSelection();
           return;
         }
         currentRelease = data;
-        relVersion.textContent = `${data.version} (build ${data.build})`;
-        relBase.textContent = data.telegramBase || "13.5";
-        relDate.textContent = (data.updatedAt || "").replace("T", " ").replace("Z", " UTC");
-        fullMeta.textContent = data.variants?.full ? fmtSize(data.variants.full.sizeBytes) : "Нет";
-        liteMeta.textContent = data.variants?.lite ? fmtSize(data.variants.lite.sizeBytes) : "Нет";
-        statusText.textContent = `Сервер подключён · свободно ${data.serverDiskFreeMB ?? "—"} МБ`;
+        qs("relVersion").textContent = `${data.version} (build ${data.build})`;
+        qs("relBase").textContent = data.telegramBase || "13.5";
+        qs("relDate").textContent = (data.updatedAt || "").replace("T", " ").replace("Z", " UTC");
+        qs("fullMeta").textContent = data.variants?.full ? fmtSize(data.variants.full.sizeBytes) : "Нет";
+        qs("liteMeta").textContent = data.variants?.lite ? fmtSize(data.variants.lite.sizeBytes) : "Нет";
+        qs("statusText").textContent = `Pi онлайн · свободно ${data.serverDiskFreeMB ?? "—"} МБ`;
         renderSelection();
+        fetchCatalog(key);
       } catch (e) {
-        statusText.textContent = "Нет связи с сервером обновлений.";
+        qs("statusText").textContent = "Нет связи с сервером Pi.";
       }
     }
 
-    connectBtn.onclick = fetchLatest;
+    qs("connectBtn").onclick = fetchLatest;
+
+    qs("syncBtn").onclick = async () => {
+      const key = qs("apiKeyInput").value.trim();
+      if (!key) {
+        qs("statusText").textContent = "Сначала введите API ключ.";
+        return;
+      }
+      qs("statusText").textContent = "Синхронизация с последним релизом…";
+      try {
+        const res = await fetch("/api/v1/sync-github", {
+          method: "POST",
+          headers: { "X-API-Key": key },
+        });
+        const data = await res.json();
+        qs("statusText").textContent = data.status === "updated"
+          ? "Новый релиз скачан на Pi!"
+          : (data.status === "up_to_date" ? "На Pi уже актуальная версия." : (data.message || data.status));
+        await fetchLatest();
+      } catch (e) {
+        qs("statusText").textContent = "Ошибка синхронизации с Pi.";
+      }
+    };
+
+    qs("buildDownloadBtn").onclick = () => {
+      const key = qs("apiKeyInput").value.trim();
+      if (!key) return;
+      const plugins = Array.from(document.querySelectorAll(".plugin-chk:checked")).map((c) => c.value);
+      const q = new URLSearchParams({
+        key,
+        variant: selectedVariant,
+        name: qs("displayName").value.trim(),
+        bundleId: qs("bundleId").value.trim(),
+        icon: qs("iconPreset").value,
+        theme: qs("themeStyle").value,
+        cancelSend: qs("optCancelSend").checked ? "true" : "false",
+        hideStories: qs("optHideStories").checked ? "true" : "false",
+        showDeleted: qs("optShowDeleted").checked ? "true" : "false",
+        hideOnline: qs("optHideOnline").checked ? "true" : "false",
+        plugins: plugins.join(","),
+      });
+      location.href = `/api/v1/patch-ipa?${q.toString()}`;
+    };
+
     if (savedKey) fetchLatest();
   </script>
 </body>

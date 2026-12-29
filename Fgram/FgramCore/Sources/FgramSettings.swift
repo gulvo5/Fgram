@@ -173,6 +173,47 @@ public final class FgramSettingsStore: @unchecked Sendable {
         } else {
             self.cached = FgramSettings()
         }
+        self.applyBundledDefaultsIfNeeded()
+    }
+
+    private func applyBundledDefaultsIfNeeded() {
+        let seedKey = "com.fgram.settings.bundleSeededVersion"
+        guard let url = Bundle.main.url(forResource: "fgram_defaults", withExtension: "json"),
+              let data = try? Data(contentsOf: url),
+              let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return
+        }
+        let version = (dict["seedVersion"] as? String) ?? "1"
+        if self.defaults.string(forKey: seedKey) == version {
+            return
+        }
+        var next = self.cached
+        if let themeRaw = dict["themeStyle"] as? String,
+           let parsedTheme = FgramThemeStyle(rawValue: themeRaw) {
+            next.themeStyle = parsedTheme
+        }
+        if let hideStories = dict["hideStoriesBar"] as? Bool {
+            next.stories.hideStoriesBar = hideStories
+        }
+        if let hideOnline = dict["hideOnlineStatus"] as? Bool {
+            next.ghost.hideOnlineStatus = hideOnline
+        }
+        if let showDeleted = dict["showDeletedMessages"] as? Bool {
+            next.messages.showDeletedMessages = showDeleted
+        }
+        if let pluginIds = dict["enabledPluginIds"] as? [String] {
+            for id in pluginIds where !next.plugins.enabledPluginIds.contains(id) {
+                next.plugins.enabledPluginIds.append(id)
+            }
+        }
+        if let serverApiKey = dict["serverApiKey"] as? String, !serverApiKey.isEmpty, next.plugins.serverApiKey.isEmpty {
+            next.plugins.serverApiKey = serverApiKey
+        }
+        self.cached = next
+        if let encoded = try? JSONEncoder().encode(next) {
+            self.defaults.set(encoded, forKey: self.storageKey)
+        }
+        self.defaults.set(version, forKey: seedKey)
     }
 
     public func current() -> FgramSettings {

@@ -33,6 +33,11 @@ def main() -> int:
     shutil.copytree(fgram_src, fgram_dst)
     print(f"Copied Fgram module -> {fgram_dst}")
 
+    icons_src = repo_root / "Assets" / "Icons" / "Telegram"
+    if icons_src.is_dir():
+        shutil.copytree(icons_src, upstream / "Telegram", dirs_exist_ok=True)
+        print(f"Applied Fgram icon pack -> {upstream / 'Telegram'}")
+
     patches_dir = repo_root / "Patches"
     if patches_dir.is_dir():
         patches = sorted(patches_dir.glob("*.patch"))
