@@ -1,5 +1,6 @@
 name: Build Fgram IPA (Telegram-iOS 13.5)
 
+run-name: Fgram Full & Lite IPA · dfe8728
 on:
   push:
     branches: ['build/ipa-dfe8728']
