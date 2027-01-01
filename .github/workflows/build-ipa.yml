@@ -1,51 +1,15 @@
 name: Build Fgram IPA (Telegram-iOS 13.5)
 
 on:
-  workflow_dispatch:
-    inputs:
-      configuration:
-        description: Bazel build configuration
-        required: true
-        default: release_arm64
-        type: choice
-        options:
-          - release_arm64
-          - debug_arm64
-      build_number:
-        description: Build number
-        required: true
-        default: "1001"
-      override_xcode_version:
-        description: Pass --overrideXcodeVersion when runner Xcode differs from versions.json
-        required: true
-        default: true
-        type: boolean
-      publish_to_pi:
-        description: Push built Full IPA to personal Pi server (requires FGRAM_SERVER_URL & FGRAM_UPLOAD_API_KEY secrets)
-        required: true
-        default: false
-        type: boolean
-      publish_release:
-        description: Publish Full & Lite IPAs to a GitHub Release (enables Pi pull-sync & direct download)
-        required: true
-        default: true
-        type: boolean
-      runner:
-        description: GitHub Actions macOS runner image
-        required: true
-        default: macos-latest
-        type: choice
-        options:
-          - macos-latest
-          - macos-26
-          - xcode-27
+  push:
+    branches: ['build/ipa-dfe8728']
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-ipa:
-    runs-on: ${{ inputs.runner }}
+    runs-on: macos-latest
     timeout-minutes: 360
 
     steps:
@@ -96,10 +60,10 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/telegram-bazel-cache
-          key: bazel-${{ runner.os }}-${{ inputs.configuration }}-${{ steps.upstream.outputs.ref }}-${{ hashFiles('fgram/Fgram/**', 'fgram/Patches/**', 'fgram/Scripts/**') }}
+          key: bazel-${{ runner.os }}-release_arm64-${{ steps.upstream.outputs.ref }}-${{ hashFiles('fgram/Fgram/**', 'fgram/Patches/**', 'fgram/Scripts/**') }}
           restore-keys: |
-            bazel-${{ runner.os }}-${{ inputs.configuration }}-${{ steps.upstream.outputs.ref }}-
-            bazel-${{ runner.os }}-${{ inputs.configuration }}-
+            bazel-${{ runner.os }}-release_arm64-${{ steps.upstream.outputs.ref }}-
+            bazel-${{ runner.os }}-release_arm64-
 
       - name: Prepare build configuration
         env:
@@ -170,7 +134,7 @@ jobs:
         working-directory: upstream
         run: |
           EXTRA_ARGS=""
-          if [ "${{ inputs.override_xcode_version }}" = "true" ]; then
+          if [ "true" = "true" ]; then
             EXTRA_ARGS="--overrideXcodeVersion"
           fi
           mkdir -p "$HOME/telegram-bazel-cache" "$PWD/../artifacts"
@@ -180,8 +144,8 @@ jobs:
             build \
             --configurationPath=build-system/fgram-configuration.json \
             --codesigningInformationPath=build-system/fake-codesigning \
-            --configuration="${{ inputs.configuration }}" \
-            --buildNumber="${{ inputs.build_number }}" \
+            --configuration="release_arm64" \
+            --buildNumber="1001" \
             --outputBuildArtifactsPath="$PWD/../artifacts"
 
       - name: Trim Bazel disk cache under 9 GB
@@ -225,7 +189,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ~/telegram-bazel-cache
-          key: bazel-${{ runner.os }}-${{ inputs.configuration }}-${{ steps.upstream.outputs.ref }}-${{ hashFiles('fgram/Fgram/**', 'fgram/Patches/**', 'fgram/Scripts/**') }}-${{ github.run_id }}
+          key: bazel-${{ runner.os }}-release_arm64-${{ steps.upstream.outputs.ref }}-${{ hashFiles('fgram/Fgram/**', 'fgram/Patches/**', 'fgram/Scripts/**') }}-${{ github.run_id }}
 
       - name: Package Full & Lite IPA variants
         run: |
@@ -237,38 +201,6 @@ jobs:
       - name: Upload Fgram IPA artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: fgram-ipa-${{ steps.upstream.outputs.version }}-b${{ inputs.build_number }}
+          name: fgram-ipa-${{ steps.upstream.outputs.version }}-b1001
           path: dist/*.ipa
 
-      - name: Create GitHub Release with Full & Lite IPAs
-        if: ${{ inputs.publish_release }}
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          TAG="v${{ steps.upstream.outputs.version }}-b${{ inputs.build_number }}"
-          TITLE="Fgram ${{ steps.upstream.outputs.version }} (build ${{ inputs.build_number }})"
-          gh release delete "$TAG" -R "${{ github.repository }}" --yes 2>/dev/null || true
-          gh release create "$TAG" dist/*.ipa \
-            -R "${{ github.repository }}" \
-            --target "${{ github.sha }}" \
-            --title "$TITLE" \
-            --notes "Monochrome Fgram build on Telegram-iOS ${{ steps.upstream.outputs.version }} (Full & Lite .ipa)"
-
-      - name: Push to personal Pi update server (optional)
-        if: ${{ inputs.publish_to_pi }}
-        env:
-          FGRAM_SERVER_URL: ${{ secrets.FGRAM_SERVER_URL }}
-          FGRAM_UPLOAD_API_KEY: ${{ secrets.FGRAM_UPLOAD_API_KEY }}
-        run: |
-          if [ -z "$FGRAM_SERVER_URL" ] || [ -z "$FGRAM_UPLOAD_API_KEY" ]; then
-            echo "FGRAM_SERVER_URL or FGRAM_UPLOAD_API_KEY secret missing; skipping push to Pi."
-            exit 0
-          fi
-          python3 fgram/Server/push_release.py \
-            --server "$FGRAM_SERVER_URL" \
-            --key "$FGRAM_UPLOAD_API_KEY" \
-            --ipa "$PWD/dist/Fgram-${{ steps.upstream.outputs.version }}-Full.ipa" \
-            --version "${{ steps.upstream.outputs.version }}" \
-            --build "${{ inputs.build_number }}" \
-            --variant full \
-            --changelog "Fgram ${{ steps.upstream.outputs.version }} (build ${{ inputs.build_number }})"
