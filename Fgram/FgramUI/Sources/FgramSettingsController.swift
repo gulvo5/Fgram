@@ -27,7 +27,8 @@ public final class FgramSettingsController: ViewController, UISearchBarDelegate 
     private var quickCardEdited: FgramBentoTileView?
     private var quickCardCancelSend: FgramBentoTileView?
 
-    private let localAccount: Int64
+    let localAccount: Int64
+    var videoRequest: UUID?
 
     public init(accountTitle: String = "", accountHandle: String = "", localAccount: Int64) {
         self.localAccount = localAccount
@@ -248,6 +249,12 @@ public final class FgramSettingsController: ViewController, UISearchBarDelegate 
         self.addTwoColumnRow(editedTile, cancelSendTile)
         self.tileViews.append(contentsOf: [ghostTile, deletedTile, editedTile, cancelSendTile])
 
+        if #available(iOS 14.0, *) {
+            let video = self.videoTile()
+            video.heightAnchor.constraint(equalToConstant: 92).isActive = true
+            self.bentoContainer.addArrangedSubview(video)
+            self.tileViews.append(video)
+        }
         let collectibles = self.localNFTTile()
         collectibles.heightAnchor.constraint(equalToConstant: 92).isActive = true
         self.bentoContainer.addArrangedSubview(collectibles)
@@ -337,6 +344,14 @@ public final class FgramSettingsController: ViewController, UISearchBarDelegate 
         self.footerLabel.font = UIFont.systemFont(ofSize: 12.5, weight: .medium)
         self.footerLabel.textAlignment = .center
         self.bentoContainer.addArrangedSubview(self.footerLabel)
+    }
+
+    @available(iOS 14.0, *)
+    private func videoTile() -> FgramBentoTileView {
+        return FgramBentoTileView(title: "Видеофон профиля", subtitle: "Только на этом устройстве", symbolName: "video.fill", onTap: { [weak self] in
+            self?.searchField.resignFirstResponder()
+            self?.showVideoOptions()
+        })
     }
 
     private func localNFTTile() -> FgramBentoTileView {
@@ -500,6 +515,12 @@ public final class FgramSettingsController: ViewController, UISearchBarDelegate 
 
         let matches = FgramSearchIndex.search(query)
         let p = self.palette()
+        if #available(iOS 14.0, *), ["Видеофон профиля", "Видео", "Фон профиля"].contains(where: { $0.localizedCaseInsensitiveContains(query) }) {
+            let tile = self.videoTile()
+            tile.heightAnchor.constraint(equalToConstant: 78).isActive = true
+            tile.applyPalette(p)
+            self.searchResultsContainer.addArrangedSubview(tile)
+        }
         if ["Локальные NFT", "НФТ", "Подарки", "Фон профиля"].contains(where: { $0.localizedCaseInsensitiveContains(query) }) {
             let tile = self.localNFTTile()
             tile.heightAnchor.constraint(equalToConstant: 78).isActive = true

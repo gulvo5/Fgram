@@ -1,0 +1,149 @@
+diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageItemView/Sources/ChatMessageItemView.swift b/submodules/TelegramUI/Components/Chat/ChatMessageItemView/Sources/ChatMessageItemView.swift
+index c445d7a..49c389a 100644
+--- a/submodules/TelegramUI/Components/Chat/ChatMessageItemView/Sources/ChatMessageItemView.swift
++++ b/submodules/TelegramUI/Components/Chat/ChatMessageItemView/Sources/ChatMessageItemView.swift
+@@ -776,9 +776,28 @@ open class ChatMessageItemView: ListViewItemNode, ChatMessageItemNodeProtocol {
+     /// Content that plays once when a message comes in starts here, as it does in `animateInsertion` under `ListViewImpl`:
+     /// a received dice's roll.
+     open func animateArrival() {
++        self.fgramArrival(fade: true)
++    }
++
++    // CoreList reports a live arrival separately. ListView already fades its individual nodes.
++    private func fgramArrival(fade: Bool) {
++        guard !UIAccessibility.isReduceMotionEnabled, let item = self.item else { return }
++        let incoming = item.message.effectivelyIncoming(item.context.account.peerId)
++        let slide = CABasicAnimation(keyPath: "position.x")
++        slide.isAdditive = true
++        slide.fromValue = incoming ? -14.0 : 14.0
++        slide.toValue = 0.0
++        slide.duration = 0.26
++        slide.timingFunction = CAMediaTimingFunction(controlPoints: 0.18, 0.85, 0.32, 1.0)
++        self.layer.add(slide, forKey: "fgram.arrival")
++        if fade {
++            self.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.18)
++        }
+     }
+     
+     override open func animateInsertion(_ currentTimestamp: Double, duration: Double, options: ListViewItemAnimationOptions) {
++        guard !UIAccessibility.isReduceMotionEnabled else { return }
++        self.fgramArrival(fade: false)
+         if options.short {
+             //self.layer.animateBoundsOriginYAdditive(from: -self.bounds.size.height, to: 0.0, duration: 0.4, timingFunction: kCAMediaTimingFunctionSpring)
+         } else {
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
+index 0dd7a0c..e924ad5 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
+@@ -123,6 +123,8 @@ final class PeerInfoHeaderNode: ASDisplayNode {
+     
+     let backgroundBannerView: UIView
+     let backgroundCover = ComponentView<Empty>()
++    let walletRing = FgramWalletRing(frame: .zero)
++    let profileVideo = FgramProfileVideo(frame: .zero)
+     private let localCollectibles = FgramCollectibleCover(frame: .zero)
+     let giftsCover = ComponentView<Empty>()
+     var didSetupBackgroundCover = false
+@@ -2533,6 +2535,13 @@ final class PeerInfoHeaderNode: ASDisplayNode {
+             }
+         }
+         
++        let gram = (screenData?.cachedData as? CachedUserData)?.walletCard
++        let orbitAddress = gram.flatMap { $0.balance > 0 && !$0.address.isEmpty ? $0.address : nil }
++        let effectVisibility: CGFloat = self.isSettings || state.isEditing || apparentAvatarFrame.isEmpty ? 0 : max(0, 1 - titleCollapseFraction)
++        self.walletRing.update(in: self.view, avatar: apparentAvatarFrame, address: orbitAddress, visibility: effectVisibility)
++        self.profileVideo.update(in: self.view, above: self.backgroundBannerView,
++            account: !self.isSettings && peer?.id == self.context.account.peerId ? self.context.account.peerId.toInt64() : nil,
++            frame: CGRect(x: 0, y: 0, width: width, height: max(0, apparentAvatarFrame.maxY + 92)), visibility: effectVisibility)
+         if let peer, peer.id == self.context.account.peerId, self.isMyProfile || self.isSettings {
+             if self.localCollectibles.superview == nil {
+                 self.view.insertSubview(self.localCollectibles, aboveSubview: self.backgroundBannerView)
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
+index 4c7609f..b06c323 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
+@@ -1,5 +1,6 @@
+ import Foundation
+ import UIKit
++import FgramUI
+ import Display
+ import AsyncDisplayKit
+ import TelegramCore
+@@ -5717,7 +5718,13 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
+         
+         if !self.fgramDidDecidePhoto, let peer = self.data?.peer {
+             self.fgramDidDecidePhoto = true
+-            if case .user = peer, !self.isSettings, !self.isMediaOnly, !self.initialExpandPanes,
++            let gram = (self.data?.cachedData as? CachedUserData)?.walletCard
++            let hasRing = gram.map { $0.balance > 0 && !$0.address.isEmpty } ?? false
++            let hasVideo = peer.id == self.context.account.peerId && FgramProfileVideo.hasVideo(peer.id.toInt64())
++            if hasRing || hasVideo {
++                self.headerNode.updateIsAvatarExpanded(false, transition: .immediate)
++            }
++            if case .user = peer, !hasRing, !hasVideo, !self.isSettings, !self.isMediaOnly, !self.initialExpandPanes,
+                self.switchToMediaTarget == nil, self.switchToGiftsTarget == nil,
+                !self.state.isEditing, self.chatLocation.threadId == nil, peer.smallProfileImage != nil,
+                peerInfoAvatarExpansionFits(containerSize: layout.size, bottomHeight: self.headerNode.expandedAvatarBottomHeight) {
+diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/PageCore/ProfilePageCore+Pass.swift b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/PageCore/ProfilePageCore+Pass.swift
+index 0325c4d..f67bef4 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/PageCore/ProfilePageCore+Pass.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/PageCore/ProfilePageCore+Pass.swift
+@@ -72,6 +72,11 @@ extension ProfilePageCore {
+         self.applyHeaderPattern(input: input, collapse: collapse, expand: expand, pageScroll: pageScroll, contentShift: pose.contentShift, isSearching: isSearching, writer: writer)
+         self.applyGiftOrbits(input: input, collapse: collapse, expand: expand, pageScroll: pageScroll, contentShift: pose.contentShift, isSearching: isSearching, writer: writer)
+         if !writer.isRecording {
++            let visibility: CGFloat = self.isEditing || isSearching || pose.isShown ? 0 : max(0, 1 - pageScroll / 85)
++            let ownAccount = self.context.flatMap { self.peerId == $0.account.peerId ? $0.account.peerId.toInt64() : nil }
++            self.profileVideo.update(in: self.pageScroller.contentView, above: self.photoView, account: ownAccount,
++                frame: CGRect(x: 0, y: pageScroll, width: self.pageScroller.bounds.width, height: max(0, collapse.avatarFrame.maxY + 92)), visibility: visibility)
++            self.walletRing.update(in: self.pageScroller.contentView, avatar: collapse.avatarFrame.offsetBy(dx: 0, dy: pageScroll), address: self.fgramAddress, visibility: visibility)
+             self.photoView.listContainer?.updateFgramBackdrop(below: self.pageScroller, size: self.pageScroller.bounds.size, fraction: isSearching || self.isEditing ? 0.0 : pose.overPhoto)
+             if let context = self.context, self.peerId == context.account.peerId, self.snapshot?.isMyProfile == true {
+                 let cover = self.localCollectibles
+diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/PageCore/ProfilePageCore.swift b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/PageCore/ProfilePageCore.swift
+index da9cab1..03bb34a 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/PageCore/ProfilePageCore.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/PageCore/ProfilePageCore.swift
+@@ -197,6 +197,10 @@ final class ProfilePageCore {
+     /// Where the beat last flashed: a loan takes the avatar, and the flash fades where it was.
+     var clubAvatarCenter = CGPoint()
+     var clubAvatarRadius: CGFloat = 0.0
++    let walletRing = FgramWalletRing(frame: .zero)
++    let profileVideo = FgramProfileVideo(frame: .zero)
++    var fgramAddress: String?
++    var fgramUsesVideo = false
+     let localCollectibles = FgramCollectibleCover(frame: .zero)
+     var giftOrbits: ProfileGiftOrbitsView?
+     /// The pattern behind the avatar (`ProfileHeaderPatternView`) and what it shows; nil on a standard page.
+diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/ProfileScreenComponent.swift b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/ProfileScreenComponent.swift
+index 7cceeb6..59eaaf9 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/ProfileScreenComponent.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/ProfileScreenComponent.swift
+@@ -1,5 +1,6 @@
+ import Foundation
+ import UIKit
++import FgramUI
+ import Display
+ import SwiftSignalKit
+ import ComponentFlow
+@@ -1154,6 +1155,9 @@ final class ProfileScreenComponent: Component {
+             self.core.presentationData = component.presentationData
+             self.core.peer = component.data?.peer
+             self.core.peerId = component.peerId
++            let gram = (component.data?.cachedData as? CachedUserData)?.walletCard
++            self.core.fgramAddress = gram.flatMap { $0.balance > 0 && !$0.address.isEmpty ? $0.address : nil }
++            self.core.fgramUsesVideo = component.peerId == component.context.account.peerId && FgramProfileVideo.hasVideo(component.context.account.peerId.toInt64())
+             self.state = state
+             self.controller = environment[EnvironmentType.self].value.controller() as? ProfileScreen
+             self.core.controller = self.controller
+@@ -1253,7 +1257,9 @@ final class ProfileScreenComponent: Component {
+                 let hasPhoto = component.data?.peer?.smallProfileImage != nil
+                 if !self.didDecideInitialExpansion, component.data?.peer != nil, let controller = self.controller {
+                     var openPortrait = controller.avatarInitiallyExpanded
+-                    if case .user = component.data?.peer, !self.isEditing {
++                    if self.core.fgramUsesVideo || self.core.fgramAddress != nil {
++                        openPortrait = false
++                    } else if case .user = component.data?.peer, !self.isEditing {
+                         openPortrait = true
+                     }
+                     self.didDecideInitialExpansion = true
