@@ -1,0 +1,336 @@
+diff --git a/submodules/TelegramPresentationData/Sources/ComponentsThemes.swift b/submodules/TelegramPresentationData/Sources/ComponentsThemes.swift
+index 01e40de..cbfd87b 100644
+--- a/submodules/TelegramPresentationData/Sources/ComponentsThemes.swift
++++ b/submodules/TelegramPresentationData/Sources/ComponentsThemes.swift
+@@ -50,7 +50,11 @@ public extension NavigationBarTheme {
+         let theme = rootControllerTheme.rootController.navigationBar
+         let buttonColor = rootControllerTheme.chat.inputPanel.panelControlColor
+         let badgeTextColor: UIColor = rootControllerTheme.overallDarkAppearance ? .black : rootControllerTheme.list.itemCheckColors.foregroundColor
+-        self.init(overallDarkAppearance: rootControllerTheme.overallDarkAppearance, buttonColor: buttonColor, disabledButtonColor: buttonColor.withMultipliedAlpha(0.5), primaryTextColor: theme.primaryTextColor, badgeBackgroundColor: hideBadge ? .clear : buttonColor, badgeTextColor: hideBadge ? .clear : badgeTextColor, edgeEffectColor: edgeEffectColor ?? rootControllerTheme.list.plainBackgroundColor, accentButtonColor: rootControllerTheme.list.itemCheckColors.fillColor, accentDisabledButtonColor: rootControllerTheme.chat.inputPanel.panelControlDisabledColor, accentForegroundColor: rootControllerTheme.list.itemCheckColors.foregroundColor, glassStyle: glassStyle)
++        // Patch 09 uses white for the default accent. Keep a white glyph on gray glass.
++        let checkColors = rootControllerTheme.list.itemCheckColors
++        let accentFill = checkColors.fillColor.rgb == 0xffffff ? fgramGrayAccent.withAlphaComponent(checkColors.fillColor.cgColor.alpha) : checkColors.fillColor
++        let accentForeground: UIColor = accentFill.rgb == fgramGrayAccent.rgb ? .white : checkColors.foregroundColor
++        self.init(overallDarkAppearance: rootControllerTheme.overallDarkAppearance, buttonColor: buttonColor, disabledButtonColor: buttonColor.withMultipliedAlpha(0.5), primaryTextColor: theme.primaryTextColor, badgeBackgroundColor: hideBadge ? .clear : buttonColor, badgeTextColor: hideBadge ? .clear : badgeTextColor, edgeEffectColor: edgeEffectColor ?? rootControllerTheme.list.plainBackgroundColor, accentButtonColor: accentFill, accentDisabledButtonColor: rootControllerTheme.chat.inputPanel.panelControlDisabledColor, accentForegroundColor: accentForeground, glassStyle: glassStyle)
+     }
+ }
+ 
+diff --git a/submodules/TelegramPresentationData/Sources/PresentationTheme.swift b/submodules/TelegramPresentationData/Sources/PresentationTheme.swift
+index 906ac31..dd67b3d 100644
+--- a/submodules/TelegramPresentationData/Sources/PresentationTheme.swift
++++ b/submodules/TelegramPresentationData/Sources/PresentationTheme.swift
+@@ -4,6 +4,20 @@ import Display
+ import TelegramCore
+ import TelegramUIPreferences
+ 
++// Fgram's built-in themes can also receive saved Telegram accents or system blue.
++public let fgramGrayAccent = UIColor(white: 118.0 / 255.0, alpha: 1.0)
++
++private func fgramControlColor(_ color: UIColor) -> UIColor {
++    var hue: CGFloat = 0
++    var saturation: CGFloat = 0
++    var alpha: CGFloat = 0
++    guard color.getHue(&hue, saturation: &saturation, brightness: nil, alpha: &alpha),
++          saturation >= 0.2, hue >= 195.0 / 360.0, hue <= 230.0 / 360.0 else {
++        return color
++    }
++    return fgramGrayAccent.withAlphaComponent(alpha)
++}
++
+ public final class PresentationThemeGradientColors {
+     public let topColor: UIColor
+     public let bottomColor: UIColor
+@@ -37,9 +51,9 @@ public final class PresentationThemeIntro {
+     public init(statusBarStyle: PresentationThemeStatusBarStyle, primaryTextColor: UIColor, accentTextColor: UIColor, disabledTextColor: UIColor, startButtonColor: UIColor, dotColor: UIColor) {
+         self.statusBarStyle = statusBarStyle
+         self.primaryTextColor = primaryTextColor
+-        self.accentTextColor = accentTextColor
++        self.accentTextColor = fgramControlColor(accentTextColor)
+         self.disabledTextColor = disabledTextColor
+-        self.startButtonColor = startButtonColor
++        self.startButtonColor = fgramControlColor(startButtonColor)
+         self.dotColor = dotColor
+     }
+     
+@@ -54,7 +68,7 @@ public final class PresentationThemePasscode {
+     
+     public init(backgroundColors: PresentationThemeGradientColors, buttonColor: UIColor) {
+         self.backgroundColors = backgroundColors
+-        self.buttonColor = buttonColor
++        self.buttonColor = fgramControlColor(buttonColor)
+     }
+     
+     public func withUpdated(backgroundColors: PresentationThemeGradientColors? = nil, buttonColor: UIColor? = nil) -> PresentationThemePasscode {
+@@ -77,10 +91,10 @@ public final class PresentationThemeRootTabBar {
+         self.backgroundColor = backgroundColor
+         self.separatorColor = separatorColor
+         self.iconColor = iconColor
+-        self.selectedIconColor = selectedIconColor
++        self.selectedIconColor = fgramControlColor(selectedIconColor)
+         self.textColor = textColor
+-        self.selectedTextColor = selectedTextColor
+-        self.badgeBackgroundColor = badgeBackgroundColor
++        self.selectedTextColor = fgramControlColor(selectedTextColor)
++        self.badgeBackgroundColor = fgramControlColor(badgeBackgroundColor)
+         self.badgeStrokeColor = badgeStrokeColor
+         self.badgeTextColor = badgeTextColor
+     }
+@@ -134,16 +148,16 @@ public final class PresentationThemeRootNavigationBar {
+     public let clearButtonForegroundColor: UIColor
+     
+     public init(buttonColor: UIColor, disabledButtonColor: UIColor, primaryTextColor: UIColor, secondaryTextColor: UIColor, controlColor: UIColor, accentTextColor: UIColor, blurredBackgroundColor: UIColor, opaqueBackgroundColor: UIColor, separatorColor: UIColor, badgeBackgroundColor: UIColor, badgeStrokeColor: UIColor, badgeTextColor: UIColor, segmentedBackgroundColor: UIColor, segmentedForegroundColor: UIColor, segmentedTextColor: UIColor, segmentedDividerColor: UIColor, clearButtonBackgroundColor: UIColor, clearButtonForegroundColor: UIColor) {
+-        self.buttonColor = buttonColor
+-        self.disabledButtonColor = disabledButtonColor
++        self.buttonColor = fgramControlColor(buttonColor)
++        self.disabledButtonColor = fgramControlColor(disabledButtonColor)
+         self.primaryTextColor = primaryTextColor
+         self.secondaryTextColor = secondaryTextColor
+-        self.controlColor = controlColor
+-        self.accentTextColor = accentTextColor
++        self.controlColor = fgramControlColor(controlColor)
++        self.accentTextColor = fgramControlColor(accentTextColor)
+         self.blurredBackgroundColor = blurredBackgroundColor
+         self.opaqueBackgroundColor = opaqueBackgroundColor
+         self.separatorColor = separatorColor
+-        self.badgeBackgroundColor = badgeBackgroundColor
++        self.badgeBackgroundColor = fgramControlColor(badgeBackgroundColor)
+         self.badgeStrokeColor = badgeStrokeColor
+         self.badgeTextColor = badgeTextColor
+         self.segmentedBackgroundColor = segmentedBackgroundColor
+@@ -185,7 +199,7 @@ public final class PresentationThemeNavigationSearchBar {
+     
+     public init(backgroundColor: UIColor, accentColor: UIColor, inputFillColor: UIColor, inputTextColor: UIColor, inputPlaceholderTextColor: UIColor, inputIconColor: UIColor, inputClearButtonColor: UIColor, separatorColor: UIColor) {
+         self.backgroundColor = backgroundColor
+-        self.accentColor = accentColor
++        self.accentColor = fgramControlColor(accentColor)
+         self.inputFillColor = inputFillColor
+         self.inputTextColor = inputTextColor
+         self.inputPlaceholderTextColor = inputPlaceholderTextColor
+@@ -254,12 +268,12 @@ public final class PresentationThemeActionSheet {
+         self.opaqueItemHighlightedBackgroundColor = opaqueItemHighlightedBackgroundColor
+         self.itemHighlightedBackgroundColor = itemHighlightedBackgroundColor
+         self.opaqueItemSeparatorColor = opaqueItemSeparatorColor
+-        self.standardActionTextColor = standardActionTextColor
++        self.standardActionTextColor = fgramControlColor(standardActionTextColor)
+         self.destructiveActionTextColor = destructiveActionTextColor
+         self.disabledActionTextColor = disabledActionTextColor
+         self.primaryTextColor = primaryTextColor
+         self.secondaryTextColor = secondaryTextColor
+-        self.controlAccentColor = controlAccentColor
++        self.controlAccentColor = fgramControlColor(controlAccentColor)
+         self.inputBackgroundColor = inputBackgroundColor
+         self.inputHollowBackgroundColor = inputHollowBackgroundColor
+         self.inputBorderColor = inputBorderColor
+@@ -300,7 +314,7 @@ public final class PresentationThemeContextMenu {
+         self.primaryColor = primaryColor
+         self.secondaryColor = secondaryColor
+         self.destructiveColor = destructiveColor
+-        self.badgeFillColor = badgeFillColor
++        self.badgeFillColor = fgramControlColor(badgeFillColor)
+         self.badgeForegroundColor = badgeForegroundColor
+         self.badgeInactiveFillColor = badgeInactiveFillColor
+         self.badgeInactiveForegroundColor = badgeInactiveForegroundColor
+@@ -337,7 +351,7 @@ public final class PresentationThemeFillForeground {
+     public let foregroundColor: UIColor
+     
+     init(fillColor: UIColor, foregroundColor: UIColor) {
+-        self.fillColor = fillColor
++        self.fillColor = fgramControlColor(fillColor)
+         self.foregroundColor = foregroundColor
+     }
+     
+@@ -392,7 +406,7 @@ public final class PresentationThemeFillStrokeForeground {
+     public let foregroundColor: UIColor
+     
+     init(fillColor: UIColor, strokeColor: UIColor, foregroundColor: UIColor) {
+-        self.fillColor = fillColor
++        self.fillColor = fgramControlColor(fillColor)
+         self.strokeColor = strokeColor
+         self.foregroundColor = foregroundColor
+     }
+@@ -414,7 +428,7 @@ public final class PresentationInputFieldTheme {
+         self.strokeColor = strokeColor
+         self.placeholderColor = placeholderColor
+         self.primaryColor = primaryColor
+-        self.controlColor = controlColor
++        self.controlColor = fgramControlColor(controlColor)
+     }
+     
+     public func withUpdated(backgroundColor: UIColor? = nil, strokeColor: UIColor? = nil, placeholderColor: UIColor? = nil, primaryColor: UIColor? = nil, controlColor: UIColor? = nil) -> PresentationInputFieldTheme {
+@@ -522,7 +536,7 @@ public final class PresentationThemeList {
+         self.itemPrimaryTextColor = itemPrimaryTextColor
+         self.itemSecondaryTextColor = itemSecondaryTextColor
+         self.itemDisabledTextColor = itemDisabledTextColor
+-        self.itemAccentColor = itemAccentColor
++        self.itemAccentColor = fgramControlColor(itemAccentColor)
+         self.itemHighlightedColor = itemHighlightedColor
+         self.itemDestructiveColor = itemDestructiveColor
+         self.itemPlaceholderTextColor = itemPlaceholderTextColor
+@@ -674,17 +688,17 @@ public final class PresentationThemeChatList {
+         self.failedFillColor = failedFillColor
+         self.failedForegroundColor = failedForegroundColor
+         self.muteIconColor = muteIconColor
+-        self.unreadBadgeActiveBackgroundColor = unreadBadgeActiveBackgroundColor
++        self.unreadBadgeActiveBackgroundColor = fgramControlColor(unreadBadgeActiveBackgroundColor)
+         self.unreadBadgeActiveTextColor = unreadBadgeActiveTextColor
+         self.unreadBadgeInactiveBackgroundColor = unreadBadgeInactiveBackgroundColor
+         self.unreadBadgeInactiveTextColor = unreadBadgeInactiveTextColor
+-        self.reactionBadgeActiveBackgroundColor = reactionBadgeActiveBackgroundColor
++        self.reactionBadgeActiveBackgroundColor = fgramControlColor(reactionBadgeActiveBackgroundColor)
+         self.pinnedBadgeColor = pinnedBadgeColor
+         self.pinnedSearchBarColor = pinnedSearchBarColor
+         self.regularSearchBarColor = regularSearchBarColor
+         self.sectionHeaderFillColor = sectionHeaderFillColor
+         self.sectionHeaderTextColor = sectionHeaderTextColor
+-        self.verifiedIconFillColor = verifiedIconFillColor
++        self.verifiedIconFillColor = fgramControlColor(verifiedIconFillColor)
+         self.verifiedIconForegroundColor = verifiedIconForegroundColor
+         self.secretIconColor = secretIconColor
+         self.pinnedArchiveAvatarColor = pinnedArchiveAvatarColor
+@@ -986,14 +1000,14 @@ public final class PresentationThemePartedColors {
+         self.bubble = bubble
+         self.primaryTextColor = primaryTextColor
+         self.secondaryTextColor = secondaryTextColor
+-        self.linkTextColor = linkTextColor
+-        self.linkHighlightColor = linkHighlightColor
++        self.linkTextColor = fgramControlColor(linkTextColor)
++        self.linkHighlightColor = fgramControlColor(linkHighlightColor)
+         self.scamColor = scamColor
+         self.textHighlightColor = textHighlightColor
+-        self.accentTextColor = accentTextColor
+-        self.accentControlColor = accentControlColor
+-        self.accentControlDisabledColor = accentControlDisabledColor
+-        self.mediaActiveControlColor = mediaActiveControlColor
++        self.accentTextColor = fgramControlColor(accentTextColor)
++        self.accentControlColor = fgramControlColor(accentControlColor)
++        self.accentControlDisabledColor = fgramControlColor(accentControlDisabledColor)
++        self.mediaActiveControlColor = fgramControlColor(mediaActiveControlColor)
+         self.mediaInactiveControlColor = mediaInactiveControlColor
+         self.mediaControlInnerBackgroundColor = mediaControlInnerBackgroundColor
+         self.pendingActivityColor = pendingActivityColor
+@@ -1005,8 +1019,8 @@ public final class PresentationThemePartedColors {
+         self.actionButtonsFillColor = actionButtonsFillColor
+         self.actionButtonsStrokeColor = actionButtonsStrokeColor
+         self.actionButtonsTextColor = actionButtonsTextColor
+-        self.textSelectionColor = textSelectionColor
+-        self.textSelectionKnobColor = textSelectionKnobColor
++        self.textSelectionColor = fgramControlColor(textSelectionColor)
++        self.textSelectionKnobColor = fgramControlColor(textSelectionKnobColor)
+     }
+     
+     public func withUpdated(bubble: PresentationThemeBubbleColor? = nil, primaryTextColor: UIColor? = nil, secondaryTextColor: UIColor? = nil, linkTextColor: UIColor? = nil, linkHighlightColor: UIColor? = nil, scamColor: UIColor? = nil, textHighlightColor: UIColor? = nil, accentTextColor: UIColor? = nil, accentControlColor: UIColor? = nil, accentControlDisabledColor: UIColor? = nil, mediaActiveControlColor: UIColor? = nil, mediaInactiveControlColor: UIColor? = nil, mediaControlInnerBackgroundColor: UIColor? = nil, pendingActivityColor: UIColor? = nil, fileTitleColor: UIColor? = nil, fileDescriptionColor: UIColor? = nil, fileDurationColor: UIColor? = nil, mediaPlaceholderColor: UIColor? = nil, polls: PresentationThemeChatBubblePolls? = nil, actionButtonsFillColor: PresentationThemeVariableColor? = nil, actionButtonsStrokeColor: PresentationThemeVariableColor? = nil, actionButtonsTextColor: PresentationThemeVariableColor? = nil, textSelectionColor: UIColor? = nil, textSelectionKnobColor: UIColor? = nil) -> PresentationThemePartedColors {
+@@ -1038,7 +1052,7 @@ public final class PresentationThemeChatMessage {
+         self.outgoing = outgoing
+         self.freeform = freeform
+         self.infoPrimaryTextColor = infoPrimaryTextColor
+-        self.infoLinkTextColor = infoLinkTextColor
++        self.infoLinkTextColor = fgramControlColor(infoLinkTextColor)
+         self.outgoingCheckColor = outgoingCheckColor
+         self.mediaDateAndStatusFillColor = mediaDateAndStatusFillColor
+         self.mediaDateAndStatusTextColor = mediaDateAndStatusTextColor
+@@ -1152,7 +1166,7 @@ public final class PresentationThemeChatInputPanelMediaRecordingControl {
+     public let activeIconColor: UIColor
+     
+     init(buttonColor: UIColor, micLevelColor: UIColor, activeIconColor: UIColor) {
+-        self.buttonColor = buttonColor
++        self.buttonColor = fgramControlColor(buttonColor)
+         self.micLevelColor = micLevelColor
+         self.activeIconColor = activeIconColor
+     }
+@@ -1186,8 +1200,8 @@ public final class PresentationThemeChatInputPanel {
+         self.panelBackgroundColor = panelBackgroundColor
+         self.panelBackgroundColorNoWallpaper = panelBackgroundColorNoWallpaper
+         self.panelSeparatorColor = panelSeparatorColor
+-        self.panelControlAccentColor = panelControlAccentColor
+-        self.panelControlColor = panelControlColor
++        self.panelControlAccentColor = fgramControlColor(panelControlAccentColor)
++        self.panelControlColor = fgramControlColor(panelControlColor)
+         self.panelControlDisabledColor = panelControlDisabledColor
+         self.panelControlDestructiveColor = panelControlDestructiveColor
+         self.inputBackgroundColor = inputBackgroundColor
+@@ -1195,7 +1209,7 @@ public final class PresentationThemeChatInputPanel {
+         self.inputPlaceholderColor = inputPlaceholderColor
+         self.inputTextColor = inputTextColor
+         self.inputControlColor = inputControlColor
+-        self.actionControlFillColor = actionControlFillColor
++        self.actionControlFillColor = fgramControlColor(actionControlFillColor)
+         self.actionControlForegroundColor = actionControlForegroundColor
+         self.primaryTextColor = primaryTextColor
+         self.secondaryTextColor = secondaryTextColor
+@@ -1348,12 +1362,12 @@ public final class PresentationThemeInputButtonPanel {
+     public init(panelSeparatorColor: UIColor, panelBackgroundColor: UIColor, buttonFillColor: UIColor, buttonHighlightColor: UIColor, buttonStrokeColor: UIColor, buttonHighlightedFillColor: UIColor, buttonHighlightedStrokeColor: UIColor, buttonTextColor: UIColor) {
+         self.panelSeparatorColor = panelSeparatorColor
+         self.panelBackgroundColor = panelBackgroundColor
+-        self.buttonFillColor = buttonFillColor
++        self.buttonFillColor = fgramControlColor(buttonFillColor)
+         self.buttonHighlightColor = buttonHighlightColor
+         self.buttonStrokeColor = buttonStrokeColor
+         self.buttonHighlightedFillColor = buttonHighlightedFillColor
+         self.buttonHighlightedStrokeColor = buttonHighlightedStrokeColor
+-        self.buttonTextColor = buttonTextColor
++        self.buttonTextColor = fgramControlColor(buttonTextColor)
+     }
+     
+     public func withUpdated(panelSeparatorColor: UIColor? = nil, panelBackgroundColor: UIColor? = nil, buttonFillColor: UIColor? = nil, buttonHighlightColor: UIColor? = nil, buttonStrokeColor: UIColor? = nil, buttonHighlightedFillColor: UIColor? = nil, buttonHighlightedStrokeColor: UIColor? = nil, buttonTextColor: UIColor? = nil) -> PresentationThemeInputButtonPanel {
+@@ -1370,10 +1384,10 @@ public final class PresentationThemeChatHistoryNavigation {
+     public let badgeTextColor: UIColor
+     
+     public init(fillColor: UIColor, strokeColor: UIColor, foregroundColor: UIColor, badgeBackgroundColor: UIColor, badgeStrokeColor: UIColor, badgeTextColor: UIColor) {
+-        self.fillColor = fillColor
++        self.fillColor = fgramControlColor(fillColor)
+         self.strokeColor = strokeColor
+         self.foregroundColor = foregroundColor
+-        self.badgeBackgroundColor = badgeBackgroundColor
++        self.badgeBackgroundColor = fgramControlColor(badgeBackgroundColor)
+         self.badgeStrokeColor = badgeStrokeColor
+         self.badgeTextColor = badgeTextColor
+     }
+@@ -1423,7 +1437,7 @@ public final class PresentationThemeExpandedNotificationNavigationBar {
+     init(backgroundColor: UIColor, primaryTextColor: UIColor, controlColor: UIColor, separatorColor: UIColor) {
+         self.backgroundColor = backgroundColor
+         self.primaryTextColor = primaryTextColor
+-        self.controlColor = controlColor
++        self.controlColor = fgramControlColor(controlColor)
+         self.separatorColor = separatorColor
+     }
+     
+@@ -1453,7 +1467,7 @@ public final class PresentationThemeInAppNotification {
+     public let expandedNotification: PresentationThemeExpandedNotification
+     
+     public init(fillColor: UIColor, primaryTextColor: UIColor, expandedNotification: PresentationThemeExpandedNotification) {
+-        self.fillColor = fillColor
++        self.fillColor = fgramControlColor(fillColor)
+         self.primaryTextColor = primaryTextColor
+         self.expandedNotification = expandedNotification
+     }
+diff --git a/submodules/TelegramUI/Components/Chat/ChatTextInputActionButtonsNode/Sources/ChatTextInputActionButtonsNode.swift b/submodules/TelegramUI/Components/Chat/ChatTextInputActionButtonsNode/Sources/ChatTextInputActionButtonsNode.swift
+index d4c1bdf..6d9c348 100644
+--- a/submodules/TelegramUI/Components/Chat/ChatTextInputActionButtonsNode/Sources/ChatTextInputActionButtonsNode.swift
++++ b/submodules/TelegramUI/Components/Chat/ChatTextInputActionButtonsNode/Sources/ChatTextInputActionButtonsNode.swift
+@@ -463,7 +463,8 @@ public final class ChatTextInputActionButtonsNode: ASDisplayNode, ChatSendMessag
+         if let cache = self.sendButtonGlassIconCache, cache.source === image {
+             return cache.image
+         }
+-        let glyphColor: UIColor = interfaceState.theme.chat.inputPanel.actionControlForegroundColor
++        let glassColor = bubblelessSendButtonGlassColor(accentColor: interfaceState.theme.chat.inputPanel.panelControlAccentColor, dark: interfaceState.theme.overallDarkAppearance)
++        let glyphColor: UIColor = glassColor.rgb == fgramGrayAccent.rgb ? .white : interfaceState.theme.chat.inputPanel.actionControlForegroundColor
+         guard let tinted = generateTintedImage(image: image, color: glyphColor) else {
+             return image
+         }
+@@ -861,14 +862,13 @@ public func bubblelessSendButtonGlassFrame(backgroundFrame: CGRect, hasSlowmodeT
+     return hasSlowmodeTimer ? backgroundFrame.insetBy(dx: 4.0, dy: 4.0) : backgroundFrame
+ }
+ 
+-/// Bubble mode off: the send button's glass is the accent the user picked, or the system blue as iOS draws it (0088FF
+-/// light, 0091FF dark) for the built-in blues (0088FF, 3E88F7, 2EA6FF) and for a black or white accent.
++/// Bubble mode off: use the Fgram gray accent for built-in blues and neutral accents.
+ public func bubblelessSendButtonGlassColor(accentColor: UIColor, dark: Bool) -> UIColor {
+     var saturation: CGFloat = 0.0
+     accentColor.getHue(nil, saturation: &saturation, brightness: nil, alpha: nil)
+     let builtInBlues: [UInt32] = [0x0088ff, 0x3e88f7, 0x2ea6ff]
+     if saturation < 0.2 || builtInBlues.contains(accentColor.rgb) {
+-        return UIColor(white: 1.0, alpha: 1.0)
++        return fgramGrayAccent
+     }
+     return accentColor
+ }
