@@ -1,0 +1,266 @@
+diff --git a/submodules/PeerInfoAvatarListNode/Sources/PeerInfoAvatarListNode.swift b/submodules/PeerInfoAvatarListNode/Sources/PeerInfoAvatarListNode.swift
+index 1e09c3f..c0a12e2 100644
+--- a/submodules/PeerInfoAvatarListNode/Sources/PeerInfoAvatarListNode.swift
++++ b/submodules/PeerInfoAvatarListNode/Sources/PeerInfoAvatarListNode.swift
+@@ -1,5 +1,6 @@
+ import Foundation
+ import UIKit
++import CoreImage
+ import AsyncDisplayKit
+ import Display
+ import SwiftSignalKit
+@@ -207,6 +208,7 @@ public enum PeerInfoAvatarListItem: Equatable {
+ }
+ 
+ public final class PeerInfoAvatarListItemNode: ASDisplayNode {
++    fileprivate var fgramImageChanged: (() -> Void)?
+     private let context: AccountContext
+     private let peer: EnginePeer
+     public let imageNode: TransformImageNode
+@@ -513,6 +515,7 @@ public final class PeerInfoAvatarListItemNode: ASDisplayNode {
+             }
+             markup = markupValue
+         }
++        self.imageNode.imageUpdated = { [weak self] _ in self?.fgramImageChanged?() }
+         self.imageNode.setSignal(chatAvatarGalleryPhoto(account: self.context.account, representations: representations, immediateThumbnailData: immediateThumbnailData, autoFetchFullSize: true, attemptSynchronously: synchronous, skipThumbnail: fullSizeOnly, skipBlurIfLarge: isMain), attemptSynchronously: synchronous, dispatchOnDisplayLink: false)
+         
+         if let markup {
+@@ -563,6 +566,7 @@ public final class PeerInfoAvatarListItemNode: ASDisplayNode {
+             self.statusDisposable.set(nil)
+             
+             self.imageNode.imageUpdated = { [weak self] _ in
++                self?.fgramImageChanged?()
+                 guard let strongSelf = self else {
+                     return
+                 }
+@@ -742,7 +746,7 @@ public final class PeerAvatarBottomShadowNode: ASDisplayNode {
+         //self.addSubnode(self.backgroundNode)
+     }
+     
+-    public func update(size: CGSize, transition: ContainedViewLayoutTransition) {
++    public func update(size: CGSize, transition: ContainedViewLayoutTransition, profile: Bool = false) {
+         transition.updateFrame(view: self.imageView, frame: CGRect(origin: CGPoint(), size: size), beginWithCurrentState: true)
+         
+         transition.updateFrame(node: self.backgroundNode, frame: CGRect(origin: CGPoint(), size: size), beginWithCurrentState: true)
+@@ -753,10 +757,10 @@ public final class PeerAvatarBottomShadowNode: ASDisplayNode {
+         if let currentBackgroundBlurImage = self.currentBackgroundBlurImage, currentBackgroundBlurImage.size.height == size.height {
+             backgroundBlurImage = currentBackgroundBlurImage
+         } else {
+-            let baseGradientAlpha: CGFloat = 0.5
++            let baseGradientAlpha: CGFloat = profile ? 0.90 : 0.5
+             let numSteps = 8
+             let firstStep = 1
+-            let firstLocation = 0.5
++            let firstLocation = profile ? 0.34 : 0.5
+             let colors = (0 ..< numSteps).map { i -> UIColor in
+                 if i < firstStep {
+                     return UIColor(white: 1.0, alpha: 1.0)
+@@ -779,12 +783,13 @@ public final class PeerAvatarBottomShadowNode: ASDisplayNode {
+         }
+         if let backgroundView = self.backgroundView {
+             if self.currentBackgroundBlurImage !== backgroundBlurImage {
++                self.currentBackgroundBlurImage = backgroundBlurImage
+                 backgroundView.gradientMask = backgroundBlurImage
+             }
+             backgroundView.frame = CGRect(origin: CGPoint(), size: size)
+         } else {
+             self.currentBackgroundBlurImage = backgroundBlurImage
+-            let backgroundView = VariableBlurView(gradientMask: backgroundBlurImage, maxBlurRadius: 15.0)
++            let backgroundView = VariableBlurView(gradientMask: backgroundBlurImage, maxBlurRadius: profile ? 28.0 : 15.0)
+             backgroundView.layer.mask = self.backgroundGradientMaskLayer
+             self.backgroundView = backgroundView
+             self.view.addSubview(backgroundView)
+@@ -853,6 +858,55 @@ public final class AvatarListContentNode: ASDisplayNode {
+ }
+ 
+ public final class PeerInfoAvatarListContainerNode: ASDisplayNode {
++    private static let fgramContext = CIContext(options: nil)
++    private var fgramBackdrop: UIImageView?
++    private var fgramSource: CGImage?
++
++    public func updateFgramBackdrop(below sibling: UIView, size: CGSize, fraction: CGFloat) {
++        guard !self.isSettings, fraction > 0.001, !UIAccessibility.isReduceTransparencyEnabled, let parent = sibling.superview else {
++            self.fgramBackdrop?.removeFromSuperview()
++            self.fgramBackdrop = nil
++            self.fgramSource = nil
++            return
++        }
++        let view = self.fgramBackdrop ?? UIImageView()
++        if view.superview !== parent {
++            view.isUserInteractionEnabled = false
++            view.contentMode = .scaleToFill
++            view.clipsToBounds = true
++            parent.insertSubview(view, belowSubview: sibling)
++            self.fgramBackdrop = view
++        }
++        view.frame = CGRect(origin: .zero, size: size)
++        view.alpha = min(1.0, fraction) * 0.88
++        self.refreshFgramBackdrop()
++    }
++
++    private func refreshFgramBackdrop() {
++        guard let view = self.fgramBackdrop else { return }
++        guard let contents = self.currentItemNode?.imageNode.layer.contents,
++              CFGetTypeID(contents as CFTypeRef) == CGImage.typeID else {
++            view.image = nil
++            self.fgramSource = nil
++            return
++        }
++        let image = contents as! CGImage
++        guard self.fgramSource !== image else { return }
++        self.fgramSource = image
++        // Blur a small copy once per photo, outside the scroll and animation passes.
++        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
++            let source = CIImage(cgImage: image)
++            let scale = 96.0 / max(source.extent.width, source.extent.height)
++            let small = source.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
++            let blurred = small.clampedToExtent().applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 10.0])
++            let result = PeerInfoAvatarListContainerNode.fgramContext.createCGImage(blurred, from: small.extent)
++            DispatchQueue.main.async { [weak self] in
++                guard let self, self.fgramSource === image, let result else { return }
++                self.fgramBackdrop?.image = UIImage(cgImage: result)
++            }
++        }
++    }
++
+     /// iPhone Duo: keeps the page strip out of the side strip (0 elsewhere, which is today's layout).
+     public var stripSideInsets: UIEdgeInsets = .zero
+     
+@@ -1655,6 +1709,7 @@ public final class PeerInfoAvatarListContainerNode: ASDisplayNode {
+     public var updateCustomItemsOnlySynchronously = false
+     
+     private func updateItems(size: CGSize, update: Bool = false, transition: ContainedViewLayoutTransition, stripTransition: ContainedViewLayoutTransition, synchronous: Bool = false) {
++        defer { self.refreshFgramBackdrop() }
+         var validIds: [EngineMediaResource.Id] = []
+         var addedItemNodesForAdditiveTransition: [PeerInfoAvatarListItemNode] = []
+         var additiveTransitionOffset: CGFloat = 0.0
+@@ -1680,6 +1735,10 @@ public final class PeerInfoAvatarListContainerNode: ASDisplayNode {
+                 } else if let peer = self.peer {
+                     wasAdded = true
+                     let addedItemNode = PeerInfoAvatarListItemNode(context: self.context, peer: peer)
++                    addedItemNode.fgramImageChanged = { [weak self, weak addedItemNode] in
++                        guard let self, let addedItemNode, self.currentItemNode === addedItemNode else { return }
++                        self.refreshFgramBackdrop()
++                    }
+                     itemNode = addedItemNode
+                     addedItemNode.setup(item: self.items[i], isMain: i == 0, progress: i == 0 ? self.additionalEntryProgress : nil, synchronous: (i == 0 && i == self.currentIndex) || (synchronous && i == self.currentIndex), fullSizeOnly: self.firstFullSizeOnly && i == 0)
+                     self.itemNodes[self.items[i].id] = addedItemNode
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
+index 2184a3a..0dd7a0c 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
+@@ -1799,13 +1799,10 @@ final class PeerInfoHeaderNode: ASDisplayNode {
+         
+         let expandedTitleScale: CGFloat = 0.8
+         
+-        var bottomShadowHeight: CGFloat = 88.0
+-        if !self.isSettings && !self.isMyProfile {
+-            bottomShadowHeight += 100.0
+-        }
++        let bottomShadowHeight: CGFloat = self.isSettings ? 88.0 : min(expandedAvatarHeight, max(190.0, width * 0.42 + self.expandedAvatarBottomHeight))
+         let bottomShadowFrame = CGRect(origin: CGPoint(x: 0.0, y: expandedAvatarHeight - bottomShadowHeight), size: CGSize(width: width, height: bottomShadowHeight))
+         transition.updateFrame(node: self.avatarListNode.listContainerNode.bottomShadowNode, frame: bottomShadowFrame, beginWithCurrentState: true)
+-        self.avatarListNode.listContainerNode.bottomShadowNode.update(size: bottomShadowFrame.size, transition: transition)
++        self.avatarListNode.listContainerNode.bottomShadowNode.update(size: bottomShadowFrame.size, transition: transition, profile: !self.isSettings)
+         
+         let singleTitleLockOffset: CGFloat = ((peer?.id == self.context.account.peerId && !self.isMyProfile) || subtitleSize.height.isZero) ? 8.0 : 0.0
+         
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
+index 1d6d1a3..4c7609f 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
+@@ -264,6 +264,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
+     let isSettings: Bool
+     let isMyProfile: Bool
+     let isMediaOnly: Bool
++    private var fgramDidDecidePhoto = false
+     var initialExpandPanes: Bool
+     
+     private(set) var presentationData: PresentationData
+@@ -5714,9 +5715,19 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
+         
+         let navigationHeight = self.updateNavigationHeight(width: layout.size.width - layout.safeInsets.left - layout.safeInsets.right, defaultHeight: navigationHeight, insets: UIEdgeInsets(), transition: transition)
+         
++        if !self.fgramDidDecidePhoto, let peer = self.data?.peer {
++            self.fgramDidDecidePhoto = true
++            if case .user = peer, !self.isSettings, !self.isMediaOnly, !self.initialExpandPanes,
++               self.switchToMediaTarget == nil, self.switchToGiftsTarget == nil,
++               !self.state.isEditing, self.chatLocation.threadId == nil, peer.smallProfileImage != nil,
++               peerInfoAvatarExpansionFits(containerSize: layout.size, bottomHeight: self.headerNode.expandedAvatarBottomHeight) {
++                self.headerNode.updateIsAvatarExpanded(true, transition: .immediate)
++            }
++        }
+         if self.headerNode.isAvatarExpanded && !peerInfoAvatarExpansionFits(containerSize: layout.size, bottomHeight: self.headerNode.expandedAvatarBottomHeight) {
+             self.headerNode.updateIsAvatarExpanded(false, transition: transition)
+         }
++        self.headerNode.avatarListNode.listContainerNode.updateFgramBackdrop(below: self.scrollNode.view, size: layout.size, fraction: self.headerNode.isAvatarExpanded && !self.state.isEditing && self.searchDisplayController == nil ? 1.0 : 0.0)
+         
+         if let searchDisplayController = self.searchDisplayController {
+             searchDisplayController.containerLayoutUpdated(layout, navigationBarHeight: navigationHeight + 10.0, transition: transition)
+diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/PageCore/ProfilePageCore+Pass.swift b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/PageCore/ProfilePageCore+Pass.swift
+index c4ddc8f..0325c4d 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/PageCore/ProfilePageCore+Pass.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/PageCore/ProfilePageCore+Pass.swift
+@@ -1,5 +1,6 @@
+ import Foundation
+ import UIKit
++import PeerInfoAvatarListNode
+ import FgramUI
+ import Display
+ import AsyncDisplayKit
+@@ -71,6 +72,7 @@ extension ProfilePageCore {
+         self.applyHeaderPattern(input: input, collapse: collapse, expand: expand, pageScroll: pageScroll, contentShift: pose.contentShift, isSearching: isSearching, writer: writer)
+         self.applyGiftOrbits(input: input, collapse: collapse, expand: expand, pageScroll: pageScroll, contentShift: pose.contentShift, isSearching: isSearching, writer: writer)
+         if !writer.isRecording {
++            self.photoView.listContainer?.updateFgramBackdrop(below: self.pageScroller, size: self.pageScroller.bounds.size, fraction: isSearching || self.isEditing ? 0.0 : pose.overPhoto)
+             if let context = self.context, self.peerId == context.account.peerId, self.snapshot?.isMyProfile == true {
+                 let cover = self.localCollectibles
+                 if cover.superview == nil {
+diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/ProfilePhotoView.swift b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/ProfilePhotoView.swift
+index aea25fe..598430d 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/ProfilePhotoView.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/ProfilePhotoView.swift
+@@ -207,10 +207,10 @@ final class ProfilePhotoView: UIView {
+     /// elsewhere) at the bottom of the tail's reach, under the titles.
+     private func layOutListTail(_ listContainer: PeerInfoAvatarListContainerNode, width: CGFloat) {
+         let fullHeight = width + ProfilePhotoMetrics.reflectionHeight
+-        let shadowHeight: CGFloat = self.isSettings ? 88.0 : 188.0
++        let shadowHeight: CGFloat = self.isSettings ? 88.0 : min(fullHeight, max(220.0, width * 0.42 + ProfilePhotoMetrics.reflectionHeight))
+         let shadowFrame = CGRect(x: 0.0, y: fullHeight - shadowHeight, width: width, height: shadowHeight)
+         listContainer.bottomShadowNode.frame = shadowFrame
+-        listContainer.bottomShadowNode.update(size: shadowFrame.size, transition: .immediate)
++        listContainer.bottomShadowNode.update(size: shadowFrame.size, transition: .immediate, profile: !self.isSettings)
+     }
+ 
+     /// Shows the stand-in only while the list has no page or its first page has no picture yet
+diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/ProfileScreenComponent.swift b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/ProfileScreenComponent.swift
+index 1a8241a..7cceeb6 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/ProfileScreenComponent.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/ProfileScreenComponent.swift
+@@ -1252,11 +1252,13 @@ final class ProfileScreenComponent: Component {
+                 let bandWidth = availableSize.width - bandInsets.left - bandInsets.right
+                 let hasPhoto = component.data?.peer?.smallProfileImage != nil
+                 if !self.didDecideInitialExpansion, component.data?.peer != nil, let controller = self.controller {
+-                    // Opened from a chat's avatar: start on the expanded photo when there is one and it fits; an open
+-                    // that pins a tab starts at rest.
++                    var openPortrait = controller.avatarInitiallyExpanded
++                    if case .user = component.data?.peer, !self.isEditing {
++                        openPortrait = true
++                    }
+                     self.didDecideInitialExpansion = true
+                     let fits = profilePhotoExpansionFits(containerSize: availableSize, bandWidth: bandWidth) && !self.pinsToInitialPane && !(self.snapshot?.isMediaOnly ?? false)
+-                    if profileStartsExpanded(avatarInitiallyExpanded: controller.avatarInitiallyExpanded, hasPhoto: hasPhoto, fits: fits) {
++                    if profileStartsExpanded(avatarInitiallyExpanded: openPortrait, hasPhoto: hasPhoto, fits: fits) {
+                         self.isPhotoExpanded = true
+                         self.motion.set(.expand, 1.0)
+                     }
+@@ -1306,7 +1308,8 @@ final class ProfileScreenComponent: Component {
+                     }
+                     self.controller?.setPaneLook(.standard)
+                     cardColors = ProfileInfoCardView.Colors(label: theme.list.itemSecondaryTextColor, value: theme.list.itemPrimaryTextColor, extra: theme.list.itemSecondaryTextColor, accentAction: theme.list.itemAccentColor, destructiveAction: theme.list.itemDestructiveColor, icon: theme.list.itemAccentColor, separator: theme.list.itemBlocksSeparatorColor, highlight: theme.list.itemHighlightedBackgroundColor, linkHighlight: theme.list.itemAccentColor.withAlphaComponent(0.2))
+-                    let cellColor = theme.list.itemBlocksBackgroundColor
++                    let translucent = self.isOverPhoto && !UIAccessibility.isReduceTransparencyEnabled
++                    let cellColor = theme.list.itemBlocksBackgroundColor.withAlphaComponent(translucent ? 0.82 : 1.0)
+                     cardBackground = { _, _ in
+                         return cellColor
+                     }
