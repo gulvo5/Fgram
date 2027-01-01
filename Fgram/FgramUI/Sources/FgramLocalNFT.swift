@@ -8,6 +8,18 @@ private struct LocalGift: Codable {
     let number: Int
     let color: Int
     let artwork: Data?
+    // Optional so collections saved before marketplace import still decode.
+    var telegramGiftId: Int64? = nil
+    var innerRGB: UInt32? = nil
+    var outerRGB: UInt32? = nil
+
+    private static func rgb(_ value: UInt32) -> UIColor {
+        return UIColor(red: CGFloat((value >> 16) & 255) / 255,
+                       green: CGFloat((value >> 8) & 255) / 255,
+                       blue: CGFloat(value & 255) / 255, alpha: 1)
+    }
+
+    var highlight: UIColor { innerRGB.map(Self.rgb) ?? tint }
 
     static let colors: [UIColor] = [
         UIColor(white: 0.30, alpha: 1),
@@ -16,7 +28,10 @@ private struct LocalGift: Codable {
         UIColor(red: 0.72, green: 0.31, blue: 0.19, alpha: 1),
         UIColor(red: 0.69, green: 0.23, blue: 0.44, alpha: 1)
     ]
-    var tint: UIColor { Self.colors.indices.contains(color) ? Self.colors[color] : Self.colors[0] }
+    var tint: UIColor {
+        if let outerRGB { return Self.rgb(outerRGB) }
+        return Self.colors.indices.contains(color) ? Self.colors[color] : Self.colors[0]
+    }
     var title: String { "\(name) #\(number)" }
 
     func image() -> UIImage {
@@ -27,7 +42,15 @@ private struct LocalGift: Codable {
             tint.setFill()
             renderer.fill(bounds)
             if let artwork, let photo = UIImage(data: artwork) {
-                photo.draw(in: bounds)
+                if telegramGiftId != nil {
+                    if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [highlight.cgColor, tint.cgColor] as CFArray, locations: [0, 1]) {
+                        let center = CGPoint(x: 40, y: 40)
+                        renderer.cgContext.drawRadialGradient(gradient, startCenter: center, startRadius: 0, endCenter: center, endRadius: 55, options: [.drawsAfterEndLocation])
+                    }
+                    photo.draw(in: bounds.insetBy(dx: 4, dy: 4))
+                } else {
+                    photo.draw(in: bounds)
+                }
             } else {
                 let text = symbol as NSString
                 let style: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 45), .foregroundColor: UIColor.white]
@@ -97,7 +120,7 @@ public final class FgramCollectibleCover: UIView {
         wash.colors = nil
         guard let account, let data = try? LocalCollection.load(account) else { return }
         if let background = data.gifts.first(where: { $0.id == data.background }) {
-            wash.colors = [background.tint.withAlphaComponent(0.52).cgColor, background.tint.withAlphaComponent(0).cgColor]
+            wash.colors = [background.tint.withAlphaComponent(0.52).cgColor, background.highlight.withAlphaComponent(0.32).cgColor, background.tint.withAlphaComponent(0).cgColor]
             let image = background.image()
             for _ in 0 ..< 20 {
                 let tile = UIImageView(image: image)
@@ -202,7 +225,7 @@ final class FgramNFTGallery: UITableViewController {
         let cell = tableView.dequeueReusableCell(withIdentifier: "gift") ?? UITableViewCell(style: .subtitle, reuseIdentifier: "gift")
         let gift = data.gifts[indexPath.row]
         cell.textLabel?.text = gift.title
-        var flags = ["Локальный NFT"]
+        var flags = [gift.telegramGiftId == nil ? "Локальный NFT" : "Локальная копия"]
         if data.pins.contains(gift.id) { flags.append("Закреплён") }
         if data.background == gift.id { flags.append("Фон") }
         cell.detailTextLabel?.text = flags.joined(separator: " · ")
@@ -376,5 +399,90 @@ public final class FgramNFTStrip: UIControl {
 
     public func open(from controller: UIViewController) {
         controller.present(UINavigationController(rootViewController: FgramNFTGallery(account: account)), animated: true)
+    }
+}
+
+/// A device-local visual copy. No invoice, transfer or Telegram profile update.
+public enum FgramGiftImport {
+    private enum Destination { case collection, pin, background }
+
+    private static func artwork(_ frame: UIImage) -> Data? {
+        let longest = max(frame.size.width, frame.size.height)
+        guard longest > 0 else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let scale = 256 / longest
+        let width = frame.size.width * scale
+        let height = frame.size.height * scale
+        return UIGraphicsImageRenderer(size: CGSize(width: 256, height: 256), format: format).pngData { _ in
+            frame.draw(in: CGRect(x: (256 - width) / 2, y: (256 - height) / 2, width: width, height: height))
+        }
+    }
+
+    public static func present(from controller: UIViewController, account: Int64, sourceId: Int64, name: String, number: Int, frame: UIImage?, inner: UInt32?, outer: UInt32?) {
+        let title = "\(name) #\(number)"
+        func notify(_ message: String) {
+            let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "OK", style: .default))
+            controller.present(alert, animated: true)
+        }
+
+        let existing: LocalGift?
+        do {
+            existing = try LocalCollection.load(account).gifts.first(where: { $0.telegramGiftId == sourceId })
+        } catch {
+            notify("Не удалось открыть локальную коллекцию.")
+            return
+        }
+        let image = existing?.artwork ?? frame.flatMap { artwork($0) }
+        guard let image else {
+            notify("Модель ещё не загрузилась. Дождись появления подарка и повтори попытку.")
+            return
+        }
+
+        let message = existing == nil
+            ? "Сохрани статичную копию для своего профиля на этом устройстве. Покупки и списания звёзд не будет."
+            : "Копия уже в твоей локальной коллекции. Изменения видны только на этом устройстве."
+        let menu = UIAlertController(title: title, message: message, preferredStyle: .alert)
+
+        func add(_ label: String, _ destination: Destination) {
+            menu.addAction(UIAlertAction(title: label, style: .default) { _ in
+                do {
+                    var collection = try LocalCollection.load(account)
+                    let gift: LocalGift
+                    if let saved = collection.gifts.first(where: { $0.telegramGiftId == sourceId }) {
+                        gift = saved
+                    } else {
+                        gift = LocalGift(id: UUID(), name: name, symbol: "🎁", number: number, color: 0, artwork: image, telegramGiftId: sourceId, innerRGB: inner, outerRGB: outer)
+                        collection.gifts.insert(gift, at: 0)
+                    }
+                    let confirmation: String
+                    switch destination {
+                    case .collection:
+                        confirmation = "Копия сохранена в разделе «Локальные NFT»."
+                    case .pin:
+                        collection.pins.removeAll { $0 == gift.id }
+                        if collection.pins.count < 3 {
+                            collection.pins.insert(gift.id, at: 0)
+                            confirmation = "Копия закреплена в твоём профиле на этом устройстве."
+                        } else {
+                            confirmation = "Копия в коллекции. Для закрепления сначала открепи один из трёх подарков."
+                        }
+                    case .background:
+                        collection.background = gift.id
+                        confirmation = "Фон профиля изменён на этом устройстве."
+                    }
+                    try collection.save(account)
+                    notify(confirmation)
+                } catch {
+                    notify("Не удалось сохранить копию. Проверь свободное место на устройстве.")
+                }
+            })
+        }
+        if existing == nil { add("Сохранить в коллекцию", .collection) }
+        add("Закрепить в профиле", .pin)
+        add("Поставить на фон", .background)
+        menu.addAction(UIAlertAction(title: "Отмена", style: .cancel))
+        controller.present(menu, animated: true)
     }
 }

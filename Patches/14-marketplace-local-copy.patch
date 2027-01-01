@@ -1,0 +1,110 @@
+diff --git a/submodules/TelegramUI/Components/Gifts/GiftAnimationComponent/Sources/GiftCompositionComponent.swift b/submodules/TelegramUI/Components/Gifts/GiftAnimationComponent/Sources/GiftCompositionComponent.swift
+index 803ff03..aaa6a6e 100644
+--- a/submodules/TelegramUI/Components/Gifts/GiftAnimationComponent/Sources/GiftCompositionComponent.swift
++++ b/submodules/TelegramUI/Components/Gifts/GiftAnimationComponent/Sources/GiftCompositionComponent.swift
+@@ -19,6 +19,8 @@ public final class GiftCompositionComponent: Component {
+     public class ExternalState {
+         public fileprivate(set) var previewPatternColor: UIColor?
+         public fileprivate(set) var backgroundColor: UIColor?
++        // Read only the model that belongs to the currently displayed page.
++        public fileprivate(set) var localGiftFrame: ((Int64) -> UIImage?)?
+         public fileprivate(set) var previewModel: StarGift.UniqueGift.Attribute?
+         public fileprivate(set) var previewBackdrop: StarGift.UniqueGift.Attribute?
+         public fileprivate(set) var previewSymbol: StarGift.UniqueGift.Attribute?
+@@ -772,6 +774,11 @@ public final class GiftCompositionComponent: Component {
+                 }
+             }
+             
++            component.externalState?.localGiftFrame = { [weak self] id in
++                guard let self, case let .unique(_, gift) = self.component?.subject, gift.id == id,
++                      !self.modelHidden else { return nil }
++                return self.animationNode?.currentFrameImage
++            }
+             component.externalState?.backgroundColor = backgroundColor
+             component.externalState?.previewPatternColor = secondBackgroundColor
+             
+diff --git a/submodules/TelegramUI/Components/Gifts/GiftViewScreen/BUILD b/submodules/TelegramUI/Components/Gifts/GiftViewScreen/BUILD
+index a815b58..b9e5b12 100644
+--- a/submodules/TelegramUI/Components/Gifts/GiftViewScreen/BUILD
++++ b/submodules/TelegramUI/Components/Gifts/GiftViewScreen/BUILD
+@@ -11,6 +11,7 @@ swift_library(
+     ],
+     deps = [
+         "//submodules/AsyncDisplayKit",
++        "//submodules/Fgram:FgramUI",
+         "//submodules/Display",
+         "//submodules/TelegramCore",
+         "//submodules/SSignalKit/SwiftSignalKit",
+diff --git a/submodules/TelegramUI/Components/Gifts/GiftViewScreen/Sources/GiftViewScreen.swift b/submodules/TelegramUI/Components/Gifts/GiftViewScreen/Sources/GiftViewScreen.swift
+index a6a0e88..db4c8cb 100644
+--- a/submodules/TelegramUI/Components/Gifts/GiftViewScreen/Sources/GiftViewScreen.swift
++++ b/submodules/TelegramUI/Components/Gifts/GiftViewScreen/Sources/GiftViewScreen.swift
+@@ -35,6 +35,7 @@ import StarsBalanceOverlayComponent
+ import BalanceNeededScreen
+ import GiftItemComponent
+ import GiftAnimationComponent
++import FgramUI
+ import ChatThemeScreen
+ import ProfileLevelRatingBarComponent
+ import AnimatedTextComponent
+@@ -401,6 +402,7 @@ private final class GiftViewSheetContent: CombinedComponent {
+     }
+     
+     final class State: ComponentState {
++        let giftComposition = GiftCompositionComponent.ExternalState()
+         let controlButtonsTag = GenericComponentViewTag()
+         let modelButtonTag = GenericComponentViewTag()
+         let backdropButtonTag = GenericComponentViewTag()
+@@ -2559,6 +2561,36 @@ private final class GiftViewSheetContent: CombinedComponent {
+                     }
+                 }
+                 
++                items.append(.action(ContextMenuActionItem(text: "Добавить в локальные NFT", icon: { theme in
++                    if #available(iOS 13.0, *) {
++                        return UIImage(systemName: "plus.square.on.square")?.withTintColor(theme.contextMenu.primaryColor, renderingMode: .alwaysOriginal)
++                    }
++                    return nil
++                }, action: { [weak self, weak controller] menu, _ in
++                    menu?.dismiss(completion: { [weak self, weak controller] in
++                        guard let self, let controller,
++                              case let .unique(current) = self.subject.arguments?.gift, current.id == gift.id else { return }
++                        var inner: UInt32?
++                        var outer: UInt32?
++                        for attribute in current.attributes {
++                            if case let .backdrop(_, _, center, edge, _, _, _) = attribute {
++                                inner = UInt32(bitPattern: center)
++                                outer = UInt32(bitPattern: edge)
++                                break
++                            }
++                        }
++                        FgramGiftImport.present(
++                            from: controller,
++                            account: self.context.account.peerId.toInt64(),
++                            sourceId: current.id,
++                            name: current.title,
++                            number: Int(current.number),
++                            frame: self.giftComposition.localGiftFrame?(current.id),
++                            inner: inner,
++                            outer: outer
++                        )
++                    })
++                })))
+                 items.append(.action(ContextMenuActionItem(text: presentationData.strings.Gift_View_Context_CopyLink, icon: { theme in
+                     return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Link"), color: theme.contextMenu.primaryColor)
+                 }, action: { [weak controller] c, _ in
+@@ -3569,7 +3601,6 @@ private final class GiftViewSheetContent: CombinedComponent {
+     
+         let spaceRegex = try? NSRegularExpression(pattern: "\\[(.*?)\\]", options: [])
+         
+-        let giftCompositionExternalState = GiftCompositionComponent.ExternalState()
+         
+         return { context in
+             let environment = context.environment[ViewControllerComponentContainer.Environment.self].value
+@@ -3582,6 +3613,7 @@ private final class GiftViewSheetContent: CombinedComponent {
+             let controller = environment.controller
+             
+             let state = context.state
++            let giftCompositionExternalState = state.giftComposition
+             let subject = state.subject
+ 
+             let canCopyGiftMessageText: Bool
