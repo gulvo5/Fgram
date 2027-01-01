@@ -1,0 +1,139 @@
+diff --git a/submodules/TabBarUI/Sources/TabBarController.swift b/submodules/TabBarUI/Sources/TabBarController.swift
+index f4cd3e1..98bd0d9 100644
+--- a/submodules/TabBarUI/Sources/TabBarController.swift
++++ b/submodules/TabBarUI/Sources/TabBarController.swift
+@@ -209,6 +209,7 @@ open class TabBarControllerImpl: ViewController, TabBarController {
+     private var theme: PresentationTheme
+     private var strings: PresentationStrings
+     private var fgramSettingsObserver: NSObjectProtocol?
++    public var fgramOpenChatSearch: (() -> Void)?
+     
+     public init(theme: PresentationTheme, strings: PresentationStrings) {
+         self.theme = theme
+@@ -396,7 +397,11 @@ open class TabBarControllerImpl: ViewController, TabBarController {
+             guard let self else {
+                 return
+             }
+-            self.currentController?.tabBarActivateSearch()
++            if let openChatSearch = self.fgramOpenChatSearch {
++                openChatSearch()
++            } else {
++                self.currentController?.tabBarActivateSearch()
++            }
+         }, deactivateSearch: { [weak self] in
+             guard let self else {
+                 return
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
+index 74a0271..1d6d1a3 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
+@@ -6830,7 +6830,7 @@ public final class PeerInfoScreenImpl: ViewController, PeerInfoScreen, KeyShortc
+             }
+             |> distinctUntilChanged
+             
+-            // The tab bar is ready once every tab has its image, and with several accounts this tab's image is the
++            // The tab bar is ready once every tab has its image. This tab always uses the
+             // primary account's avatar, which `accountsAndPeers` gives only once every account is open. On a cold
+             // start with several accounts the avatar therefore comes from the primary account alone until then
+             // (`launchPrimaryAccountContext` emits only in that case), and the other accounts' badge shows once they
+@@ -6863,7 +6863,7 @@ public final class PeerInfoScreenImpl: ViewController, PeerInfoScreen, KeyShortc
+                     let (primary, other) = primaryAndOther
+                     var avatarPeer: (Account, EnginePeer)?
+                     var othersBadge: Int32 = 0
+-                    if let primary, !other.isEmpty {
++                    if let primary {
+                         avatarPeer = (primary.0.account, primary.1)
+                         othersBadge = other.reduce(into: 0, { (result, next) in
+                             result += next.2
+@@ -6975,10 +6975,10 @@ public final class PeerInfoScreenImpl: ViewController, PeerInfoScreen, KeyShortc
+             }
+             
+             let icon: UIImage?
+-            if useSpecialTabBarIcons() {
+-                icon = UIImage(bundleImageName: "Chat List/Tabs/Holiday/IconSettings")
++            if #available(iOS 13.0, *) {
++                icon = UIImage(systemName: "person.crop.circle", withConfiguration: UIImage.SymbolConfiguration(pointSize: 24))
+             } else {
+-                icon = UIImage(bundleImageName: "Chat List/Tabs/IconSettings")
++                icon = UIImage(bundleImageName: "Chat List/Tabs/IconContacts")
+             }
+             
+             let tabBarItem: Signal<(String, UIImage?, UIImage?, String?, String?, Bool, Bool), NoError> = combineLatest(queue: .mainQueue(), self.context.sharedContext.presentationData, notificationsAuthorizationStatus.get(), notificationsWarningSuppressed.get(), context.engine.notices.getServerProvidedSuggestions(), accountTabBarAvatar, accountTabBarAvatarBadge)
+@@ -6995,12 +6995,12 @@ public final class PeerInfoScreenImpl: ViewController, PeerInfoScreen, KeyShortc
+                 return (presentationData.strings.Settings_Title, accountTabBarAvatar?.0 ?? icon, accountTabBarAvatar?.1 ?? icon, hasWarning ? "!" : otherAccountsBadge, hasWarning ? presentationData.strings.VoiceOver_TabBar_AttentionRequired : nil, accountTabBarAvatar != nil, presentationData.reduceMotion)
+             }
+             
+-            self.tabBarItemDisposable = (tabBarItem |> deliverOnMainQueue).startStrict(next: { [weak self] title, image, selectedImage, badgeValue, badgeAccessibilityValue, isAvatar, reduceMotion in
++            self.tabBarItemDisposable = (tabBarItem |> deliverOnMainQueue).startStrict(next: { [weak self] title, image, selectedImage, badgeValue, badgeAccessibilityValue, isAvatar, _ in
+                 if let strongSelf = self {
+                     strongSelf.tabBarItem.title = title
+                     strongSelf.tabBarItem.image = image
+                     strongSelf.tabBarItem.selectedImage = selectedImage
+-                    strongSelf.tabBarItem.animationName = isAvatar || reduceMotion ? nil : "TabSettings"
++                    strongSelf.tabBarItem.animationName = nil
+                     strongSelf.tabBarItem.ringSelection = isAvatar
+                     strongSelf.tabBarItem.badgeValue = badgeValue
+                     strongSelf.tabBarItem.accessibilityValue = badgeAccessibilityValue
+diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsScreen.swift b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsScreen.swift
+index e7cec91..a4a4289 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsScreen.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsScreen.swift
+@@ -266,7 +266,7 @@ public final class SettingsScreen: ViewControllerComponentContainer, PeerInfoScr
+             self.tabBarItem.title = value.title
+             self.tabBarItem.image = value.image
+             self.tabBarItem.selectedImage = value.selectedImage
+-            self.tabBarItem.animationName = value.isAvatar || value.reduceMotion ? nil : "TabSettings"
++            self.tabBarItem.animationName = nil
+             self.tabBarItem.ringSelection = value.isAvatar
+             self.tabBarItem.badgeValue = value.badgeValue
+             self.tabBarItem.accessibilityValue = value.badgeAccessibilityValue
+diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsTabItem.swift b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsTabItem.swift
+index 6e33db3..a3f7a37 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsTabItem.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsTabItem.swift
+@@ -24,7 +24,7 @@ struct SettingsTabItemValue {
+     var reduceMotion: Bool
+ }
+ 
+-/// Today's tab item (`PeerInfoScreen.swift:6813-6997`): with other accounts, the primary account's avatar (on a cold start
++/// The primary account's avatar, including single-account installs (on a cold start
+ /// with several accounts first from the primary account alone, until every account is open) and their unread total when
+ /// the app shows notifications from all accounts; "!" for a notifications permission warning or a phone number or
+ /// password check (`settingsTabBadge`).
+@@ -63,7 +63,7 @@ func settingsTabItemSignal(context: AccountContext, accountsAndPeers: Signal<((A
+             let (primary, other) = primaryAndOther
+             var avatarPeer: (Account, EnginePeer)?
+             var othersBadge: Int32 = 0
+-            if let primary, !other.isEmpty {
++            if let primary {
+                 avatarPeer = (primary.0.account, primary.1)
+                 othersBadge = other.reduce(into: 0, { result, next in
+                     result += next.2
+@@ -156,10 +156,10 @@ func settingsTabItemSignal(context: AccountContext, accountsAndPeers: Signal<((A
+     )
+ 
+     let icon: UIImage?
+-    if useSpecialTabBarIcons() {
+-        icon = UIImage(bundleImageName: "Chat List/Tabs/Holiday/IconSettings")
++    if #available(iOS 13.0, *) {
++        icon = UIImage(systemName: "person.crop.circle", withConfiguration: UIImage.SymbolConfiguration(pointSize: 24))
+     } else {
+-        icon = UIImage(bundleImageName: "Chat List/Tabs/IconSettings")
++        icon = UIImage(bundleImageName: "Chat List/Tabs/IconContacts")
+     }
+ 
+     return combineLatest(queue: .mainQueue(), context.sharedContext.presentationData, notificationsAuthorizationStatus, notificationsWarningSuppressed, context.engine.notices.getServerProvidedSuggestions(), accountTabBarAvatar, accountTabBarAvatarBadge)
+diff --git a/submodules/TelegramUI/Sources/TelegramRootController.swift b/submodules/TelegramUI/Sources/TelegramRootController.swift
+index 7463674..17f2dbc 100644
+--- a/submodules/TelegramUI/Sources/TelegramRootController.swift
++++ b/submodules/TelegramUI/Sources/TelegramRootController.swift
+@@ -236,6 +236,9 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
+         let resolvedTabs = self.fgramResolvedTabVisibility(showCallsTab: showCallsTab, showNewsTab: showNewsTab)
+         let tabBarController = TabBarControllerImpl(theme: self.presentationData.theme, strings: self.presentationData.strings)
+         tabBarController.navigationPresentation = .master
++        tabBarController.fgramOpenChatSearch = { [weak self] in
++            self?.openChatsController(activateSearch: true)
++        }
+         // The server's killswitch for swipes between tabs: any value turns them off, from the next swipe on.
+         tabBarController.swipesBetweenTabsDisabled = { [weak self] in
+             guard let self else {

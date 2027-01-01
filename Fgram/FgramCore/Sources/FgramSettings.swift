@@ -48,7 +48,7 @@ public struct FgramTabSettings: Codable, Equatable, Sendable {
     public var hideCallsTab: Bool = false
     public var showContactsTab: Bool = true
     public var hideNewsTab: Bool = false
-    public var showSearchNearTabBar: Bool = false
+    public var showSearchNearTabBar: Bool = true
     public var panelHeightOffset: Double = 0.0
     public var panelWidthPreset: FgramTabWidthPreset = .standard
 
@@ -174,6 +174,16 @@ public final class FgramSettingsStore: @unchecked Sendable {
             self.cached = FgramSettings()
         }
         self.applyBundledDefaultsIfNeeded()
+        // Previous releases persisted false even when the user never opened tab settings.
+        // Enable the new layout once, then honor the user's visibility preference.
+        let searchLayoutKey = "com.fgram.settings.bottomSearchEnabledOnce"
+        if !self.defaults.bool(forKey: searchLayoutKey) {
+            self.cached.tabs.showSearchNearTabBar = true
+            if let data = try? JSONEncoder().encode(self.cached) {
+                self.defaults.set(data, forKey: self.storageKey)
+                self.defaults.set(true, forKey: searchLayoutKey)
+            }
+        }
     }
 
     private func applyBundledDefaultsIfNeeded() {
