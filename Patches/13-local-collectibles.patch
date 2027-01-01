@@ -1,0 +1,315 @@
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
+index 6f3e7ea..2184a3a 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
+@@ -1,5 +1,6 @@
+ import Foundation
+ import UIKit
++import FgramUI
+ import AsyncDisplayKit
+ import Display
+ import TelegramCore
+@@ -122,6 +123,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
+     
+     let backgroundBannerView: UIView
+     let backgroundCover = ComponentView<Empty>()
++    private let localCollectibles = FgramCollectibleCover(frame: .zero)
+     let giftsCover = ComponentView<Empty>()
+     var didSetupBackgroundCover = false
+     let buttonsContainerNode: SparseNode
+@@ -2534,6 +2536,17 @@ final class PeerInfoHeaderNode: ASDisplayNode {
+             }
+         }
+         
++        if let peer, peer.id == self.context.account.peerId, self.isMyProfile || self.isSettings {
++            if self.localCollectibles.superview == nil {
++                self.view.insertSubview(self.localCollectibles, aboveSubview: self.backgroundBannerView)
++            }
++            self.localCollectibles.frame = CGRect(x: 0, y: 0, width: width, height: max(0, apparentAvatarFrame.maxY + 36))
++            self.localCollectibles.update(account: peer.id.toInt64(), avatar: apparentAvatarFrame)
++            self.localCollectibles.alpha = state.isEditing || apparentAvatarFrame.isEmpty ? 0 : backgroundBannerAlpha * max(0, 1 - titleCollapseFraction)
++        } else {
++            self.localCollectibles.removeFromSuperview()
++        }
++
+         if let profileGiftsContext, let peer {
+             let giftsCoverSize = self.giftsCover.update(
+                 transition: ComponentTransition(transition),
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift
+index 45992e5..638b8c9 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift
+@@ -65,7 +65,7 @@ extension PeerInfoScreenNode {
+                 if !fullName.isEmpty { title = fullName }
+                 if let username = user.addressName, !username.isEmpty { handle = "@\(username)" }
+             }
+-            push(FgramSettingsController(accountTitle: title, accountHandle: handle))
++            push(FgramSettingsController(accountTitle: title, accountHandle: handle, localAccount: self.context.account.peerId.toInt64()))
+         case .proxy:
+             self.controller?.push(proxySettingsController(context: self.context))
+         case .profile:
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/BUILD b/submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/BUILD
+index 3310326..4cfcee8 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/BUILD
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/BUILD
+@@ -10,6 +10,7 @@ swift_library(
+         "-warnings-as-errors",
+     ],
+     deps = [
++        "//submodules/Fgram:FgramUI",
+         "//submodules/SSignalKit/SwiftSignalKit",
+         "//submodules/TelegramUI/Components/AlertComponent",
+         "//submodules/AsyncDisplayKit",
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/Sources/GiftsListView.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/Sources/GiftsListView.swift
+index 0801156..eb19f3f 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/Sources/GiftsListView.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/Sources/GiftsListView.swift
+@@ -1,5 +1,6 @@
+ import AsyncDisplayKit
+ import UIKit
++import FgramUI
+ import Display
+ import ComponentFlow
+ import TelegramCore
+@@ -75,6 +76,49 @@ final class GiftsListView: UIView {
+         self.statusPromise.get()
+     }
+             
++    private var localStrip: FgramNFTStrip?
++    private var localPins: [String] = []
++    private var localPinsKey: String { "fgram.starPins.\(self.peerId.toInt64())" }
++
++    private static func localOrder(_ gifts: [ProfileGiftsContext.State.StarGift], pins: [String]) -> [ProfileGiftsContext.State.StarGift] {
++        guard !pins.isEmpty else { return gifts }
++        var front: [String: ProfileGiftsContext.State.StarGift] = [:]
++        var rest: [ProfileGiftsContext.State.StarGift] = []
++        let keys = Set(pins)
++        for gift in gifts {
++            if case .generic = gift.gift, let key = gift.reference?.stringValue, keys.contains(key) {
++                front[key] = gift
++            } else {
++                rest.append(gift)
++            }
++        }
++        return pins.compactMap { front[$0] } + rest
++    }
++
++    func localPinKey(for gift: ProfileGiftsContext.State.StarGift) -> String? {
++        return gift.reference?.stringValue
++    }
++
++    func isLocallyPinned(_ key: String) -> Bool {
++        return self.localPins.contains(key)
++    }
++
++    func toggleLocalPin(_ key: String) {
++        guard self.localStrip != nil, let state = self.profileGifts.currentState else { return }
++        if self.isLocallyPinned(key) {
++            self.localPins.removeAll { $0 == key }
++        } else {
++            self.localPins.insert(key, at: 0)
++        }
++        UserDefaults.standard.set(self.localPins, forKey: self.localPinsKey)
++        self.starsProducts = Self.localOrder(state.filteredGifts, pins: self.localPins)
++        self.updateScrolling(transition: .easeInOut(duration: 0.25))
++    }
++
++    @objc private func openLocalGifts() {
++        if let controller = self.parentController { self.localStrip?.open(from: controller) }
++    }
++
+     private var starsProducts: [ProfileGiftsContext.State.StarGift]?
+     private var starsItems: [AnyHashable: (StarGiftReference?, ComponentView<Empty>)] = [:]
+     
+@@ -154,6 +198,13 @@ final class GiftsListView: UIView {
+         
+         super.init(frame: .zero)
+                                         
++        if peerId == context.account.peerId && !canSelect && !self.isCollection {
++            self.localPins = UserDefaults.standard.stringArray(forKey: self.localPinsKey) ?? []
++            let strip = FgramNFTStrip(account: peerId.toInt64())
++            strip.addTarget(self, action: #selector(openLocalGifts), for: .touchUpInside)
++            self.localStrip = strip
++            self.addSubview(strip)
++        }
+         self.dataDisposable = combineLatest(
+             queue: Queue.mainQueue(),
+             profileGifts.state,
+@@ -197,7 +248,7 @@ final class GiftsListView: UIView {
+                 self.starsProducts = stateItems
+                 self.pinnedReferences = Array(stateItems.filter { $0.pinnedToTop }.compactMap { $0.reference })
+             } else {
+-                self.starsProducts = state.filteredGifts
++                self.starsProducts = Self.localOrder(state.filteredGifts, pins: self.localPins)
+                 self.pinnedReferences = Array(state.gifts.filter { $0.pinnedToTop }.compactMap { $0.reference })
+             }
+             
+@@ -337,6 +388,14 @@ final class GiftsListView: UIView {
+             self.isReordering = isReordering
+             
+             self.reorderRecognizer?.isEnabled = isReordering
++            // Keep local sorting out of Telegram's reorder operations.
++            if !self.localPins.isEmpty, let state = self.profileGifts.currentState {
++                if isReordering {
++                    self.starsProducts = state.gifts
++                } else if self.reorderedReferences == nil {
++                    self.starsProducts = Self.localOrder(state.filteredGifts, pins: self.localPins)
++                }
++            }
+             
+             if !isReordering, let _ = self.reorderedReferences, let starsProducts = self.starsProducts {
+                 if let collectionId = self.profileGifts.collectionId {
+@@ -509,6 +568,16 @@ final class GiftsListView: UIView {
+             return 0.0
+         }
+         
++        var topInset = topInset
++        if let strip = self.localStrip {
++            strip.isHidden = self.isReordering
++            if !self.isReordering {
++                let inset = params.sideInset + 16
++                strip.frame = CGRect(x: inset, y: topInset, width: max(0, params.size.width - 2 * inset), height: 54)
++                strip.setTextColor(params.presentationData.theme.list.itemPrimaryTextColor)
++                topInset += 64
++            }
++        }
+         let optionSpacing: CGFloat = 10.0
+         let itemsSideInset = params.sideInset + 16.0
+         
+@@ -623,7 +692,7 @@ final class GiftsListView: UIView {
+                             resellPriceCurrency: resellAmount?.currency ?? .stars,
+                             isHidden: !product.savedToProfile,
+                             isSelected: self.selectedItemIds.contains(itemReferenceId),
+-                            isPinned: !self.canSelect && product.pinnedToTop,
++                            isPinned: !self.canSelect && (product.pinnedToTop || (!self.isReordering && self.isLocallyPinned(stableId))),
+                             isEditing: self.isReordering && !self.isCollection,
+                             mode: self.canSelect && !isAdded ? .select : .profile,
+                             tintsColors: self.tintsColors,
+@@ -686,8 +755,8 @@ final class GiftsListView: UIView {
+                                         allSubjects: allSubjects,
+                                         index: index,
+                                         allSubjectsUpdates: self.profileGifts.state
+-                                        |> map { [peerId = self.peerId] state -> [GiftViewScreen.Subject] in
+-                                            return state.filteredGifts.map { .profileGift(peerId, $0) }
++                                        |> map { [peerId = self.peerId, pins = self.localPins] state -> [GiftViewScreen.Subject] in
++                                            return GiftsListView.localOrder(state.filteredGifts, pins: pins).map { .profileGift(peerId, $0) }
+                                         },
+                                         loadMoreSubjects: { [weak self] in
+                                             self?.profileGifts.loadMore()
+@@ -807,6 +876,32 @@ final class GiftsListView: UIView {
+                             itemView.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.25)
+                         }
+                     }
++                    let senderTag = 847203
++                    let existingLabel = itemView.viewWithTag(senderTag) as? UILabel
++                    if !self.isReordering, !self.canSelect, !product.nameHidden, let sender = product.fromPeer {
++                        let label = existingLabel ?? UILabel()
++                        if existingLabel == nil {
++                            label.tag = senderTag
++                            label.isUserInteractionEnabled = false
++                            label.textAlignment = .center
++                            label.font = .systemFont(ofSize: 10, weight: .semibold)
++                            label.backgroundColor = UIColor(white: 0.08, alpha: 0.66)
++                            label.textColor = .white
++                            label.layer.cornerRadius = 8
++                            label.clipsToBounds = true
++                            itemView.addSubview(label)
++                        }
++                        if let username = sender.addressName, !username.isEmpty {
++                            label.text = "@" + username
++                        } else {
++                            label.text = sender.displayTitle(strings: params.presentationData.strings, displayOrder: params.presentationData.nameDisplayOrder)
++                        }
++                        let width = min(max(0, itemFrame.width - 42), ceil(label.intrinsicContentSize.width) + 10)
++                        label.frame = CGRect(x: floor((itemFrame.width - width) / 2), y: 5, width: width, height: 16)
++                        itemView.bringSubviewToFront(label)
++                    } else {
++                        existingLabel?.removeFromSuperview()
++                    }
+                     var itemFrame = itemFrame
+                     var isReordering = false
+                     if let reorderingItem = self.reorderingItem, itemId == reorderingItem.id {
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/Sources/PeerInfoGiftsPaneNode.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/Sources/PeerInfoGiftsPaneNode.swift
+index ce92654..85c7e7d 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/Sources/PeerInfoGiftsPaneNode.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/Sources/PeerInfoGiftsPaneNode.swift
+@@ -1126,6 +1126,16 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
+         }
+         
+         if canManage {
++            if self.peerId == self.context.account.peerId, case .generic = gift.gift, case .all = self.currentCollection, let key = self.giftsListView.localPinKey(for: gift) {
++                let pinned = self.giftsListView.isLocallyPinned(key)
++                items.append(.action(ContextMenuActionItem(text: pinned ? "Открепить на устройстве" : "Закрепить на устройстве", icon: { theme in
++                    generateTintedImage(image: UIImage(bundleImageName: pinned ? "Chat/Context Menu/Unpin" : "Chat/Context Menu/Pin"), color: theme.contextMenu.primaryColor)
++                }, action: { [weak self] controller, _ in
++                    controller?.dismiss(completion: { [weak self] in
++                        self?.giftsListView.toggleLocalPin(key)
++                    })
++                })))
++            }
+             if case .unique = gift.gift, case .all = self.currentCollection {
+                 items.append(.action(ContextMenuActionItem(text: gift.pinnedToTop ? strings.PeerInfo_Gifts_Context_Unpin : strings.PeerInfo_Gifts_Context_Pin, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: gift.pinnedToTop ? "Chat/Context Menu/Unpin" : "Chat/Context Menu/Pin"), color: theme.contextMenu.primaryColor) }, action: { [weak self] c, f in
+                     c?.dismiss(completion: { [weak self] in
+diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/PageCore/ProfilePageCore+Pass.swift b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/PageCore/ProfilePageCore+Pass.swift
+index dc1114d..c4ddc8f 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/PageCore/ProfilePageCore+Pass.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/PageCore/ProfilePageCore+Pass.swift
+@@ -1,5 +1,6 @@
+ import Foundation
+ import UIKit
++import FgramUI
+ import Display
+ import AsyncDisplayKit
+ import TelegramCore
+@@ -69,6 +70,19 @@ extension ProfilePageCore {
+         self.photoView.apply(pose, expand: expand, scroll: input.scroll, writer: writer)
+         self.applyHeaderPattern(input: input, collapse: collapse, expand: expand, pageScroll: pageScroll, contentShift: pose.contentShift, isSearching: isSearching, writer: writer)
+         self.applyGiftOrbits(input: input, collapse: collapse, expand: expand, pageScroll: pageScroll, contentShift: pose.contentShift, isSearching: isSearching, writer: writer)
++        if !writer.isRecording {
++            if let context = self.context, self.peerId == context.account.peerId, self.snapshot?.isMyProfile == true {
++                let cover = self.localCollectibles
++                if cover.superview == nil {
++                    self.pageScroller.contentView.insertSubview(cover, belowSubview: self.pageContentView)
++                }
++                cover.frame = CGRect(x: 0, y: pageScroll, width: self.pageScroller.bounds.width, height: max(0, collapse.avatarFrame.maxY + 36))
++                cover.update(account: context.account.peerId.toInt64(), avatar: collapse.avatarFrame)
++                cover.alpha = self.isEditing || isSearching || pose.isShown ? 0 : max(0, min(1, 1 - pageScroll / 85))
++            } else {
++                self.localCollectibles.removeFromSuperview()
++            }
++        }
+         self.applyContentShift(pose.contentShift, writer: writer)
+         if let headerColorView = self.headerColorView {
+             writer.frame(headerColorView, headerColorView.restFrame.offsetBy(dx: 0.0, dy: pose.contentShift))
+diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/PageCore/ProfilePageCore.swift b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/PageCore/ProfilePageCore.swift
+index beaf876..da9cab1 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/PageCore/ProfilePageCore.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/PageCore/ProfilePageCore.swift
+@@ -1,5 +1,6 @@
+ import Foundation
+ import UIKit
++import FgramUI
+ import Display
+ import AsyncDisplayKit
+ import SwiftSignalKit
+@@ -196,6 +197,7 @@ final class ProfilePageCore {
+     /// Where the beat last flashed: a loan takes the avatar, and the flash fades where it was.
+     var clubAvatarCenter = CGPoint()
+     var clubAvatarRadius: CGFloat = 0.0
++    let localCollectibles = FgramCollectibleCover(frame: .zero)
+     var giftOrbits: ProfileGiftOrbitsView?
+     /// The pattern behind the avatar (`ProfileHeaderPatternView`) and what it shows; nil on a standard page.
+     var headerPattern: ProfileHeaderPatternView?
+diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift
+index 6dd6622..c477afb 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift
+@@ -136,7 +136,7 @@ extension SettingsScreen {
+                 if !fullName.isEmpty { title = fullName }
+                 if let username = user.addressName, !username.isEmpty { handle = "@\(username)" }
+             }
+-            self.push(FgramSettingsController(accountTitle: title, accountHandle: handle))
++            self.push(FgramSettingsController(accountTitle: title, accountHandle: handle, localAccount: self.context.account.peerId.toInt64()))
+         case .proxy:
+             self.push(proxySettingsController(context: context))
+         case .profile:

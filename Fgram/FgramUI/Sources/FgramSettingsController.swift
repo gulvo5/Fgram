@@ -27,7 +27,10 @@ public final class FgramSettingsController: ViewController, UISearchBarDelegate 
     private var quickCardEdited: FgramBentoTileView?
     private var quickCardCancelSend: FgramBentoTileView?
 
-    public init(accountTitle: String = "", accountHandle: String = "") {
+    private let localAccount: Int64
+
+    public init(accountTitle: String = "", accountHandle: String = "", localAccount: Int64) {
+        self.localAccount = localAccount
         super.init(navigationBarPresentationData: nil)
         self.navigationPresentation = .default
     }
@@ -245,6 +248,10 @@ public final class FgramSettingsController: ViewController, UISearchBarDelegate 
         self.addTwoColumnRow(editedTile, cancelSendTile)
         self.tileViews.append(contentsOf: [ghostTile, deletedTile, editedTile, cancelSendTile])
 
+        let collectibles = self.localNFTTile()
+        collectibles.heightAnchor.constraint(equalToConstant: 92).isActive = true
+        self.bentoContainer.addArrangedSubview(collectibles)
+        self.tileViews.append(collectibles)
         self.bentoContainer.addArrangedSubview(self.makeAppearanceCard())
 
         // Column Group 1: Privacy & Navigation
@@ -330,6 +337,14 @@ public final class FgramSettingsController: ViewController, UISearchBarDelegate 
         self.footerLabel.font = UIFont.systemFont(ofSize: 12.5, weight: .medium)
         self.footerLabel.textAlignment = .center
         self.bentoContainer.addArrangedSubview(self.footerLabel)
+    }
+
+    private func localNFTTile() -> FgramBentoTileView {
+        return FgramBentoTileView(title: "Локальные NFT", subtitle: "Коллекция и фон профиля", symbolName: "gift.fill", onTap: { [weak self] in
+            guard let self else { return }
+            self.searchField.resignFirstResponder()
+            self.present(UINavigationController(rootViewController: FgramNFTGallery(account: self.localAccount)), animated: true)
+        })
     }
 
     private func makeAppearanceCard() -> UIView {
@@ -485,6 +500,12 @@ public final class FgramSettingsController: ViewController, UISearchBarDelegate 
 
         let matches = FgramSearchIndex.search(query)
         let p = self.palette()
+        if ["Локальные NFT", "НФТ", "Подарки", "Фон профиля"].contains(where: { $0.localizedCaseInsensitiveContains(query) }) {
+            let tile = self.localNFTTile()
+            tile.heightAnchor.constraint(equalToConstant: 78).isActive = true
+            tile.applyPalette(p)
+            self.searchResultsContainer.addArrangedSubview(tile)
+        }
         for item in matches {
             let tile = FgramBentoTileView(
                 title: item.title,
