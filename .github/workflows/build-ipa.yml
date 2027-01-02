@@ -1,6 +1,6 @@
 name: Build Fgram IPA (Telegram-iOS 13.5)
 
-run-name: Fgram iOS 27 diagnostics · Full & Lite 1002
+run-name: Fgram iOS 27 diagnostics · Full & Lite 1003
 on:
   push:
     branches: ['test/ios27-startup']
@@ -147,7 +147,7 @@ jobs:
             --configurationPath=build-system/fgram-configuration.json \
             --codesigningInformationPath=build-system/fake-codesigning \
             --configuration="release_arm64" \
-            --buildNumber="1002" \
+            --buildNumber="1003" \
             --outputBuildArtifactsPath="$PWD/../artifacts"
 
       - name: Trim Bazel disk cache under 9 GB
@@ -200,10 +200,17 @@ jobs:
             --out-dir "$PWD/dist" \
             --version "${{ steps.upstream.outputs.version }}"
 
+          for variant in Full Lite; do
+            src="dist/Fgram-${{ steps.upstream.outputs.version }}-$variant.ipa"
+            test -s "$src"
+            unzip -tq "$src"
+            mv "$src" "${src%.ipa}-1003.ipa"
+          done
+
       - name: Upload Fgram IPA artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: fgram-ipa-${{ steps.upstream.outputs.version }}-b1002
+          name: fgram-ipa-${{ steps.upstream.outputs.version }}-b1003
           path: dist/*.ipa
           if-no-files-found: error
 
