@@ -13,10 +13,10 @@ index 51a2637..9c2b61a 100644
                          } else {
                              controllers.append(self.phoneEntryController(countryCode: AuthorizationSequenceCountrySelectionController.defaultCountryCode(), number: "", splashController: nil))
 diff --git a/submodules/TelegramUI/Sources/AppDelegate.swift b/submodules/TelegramUI/Sources/AppDelegate.swift
-index 2081f37..393ead3 100644
+index 2081f37..15b7c04 100644
 --- a/submodules/TelegramUI/Sources/AppDelegate.swift
 +++ b/submodules/TelegramUI/Sources/AppDelegate.swift
-@@ -256,6 +256,54 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -256,6 +256,68 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
      private let context = Promise<AuthorizedApplicationContext?>()
      private let contextDisposable = MetaDisposable()
      
@@ -26,10 +26,23 @@ index 2081f37..393ead3 100644
 +    private var fgramLaunchFinished = false
 +    private weak var fgramLaunchLabel: UILabel?
 +
++    private var fgramPendingLogin: (() -> Void)?
++    private let fgramShortcutType = "fgram.launch.status"
++
++    private func fgramPublishStage() {
++        let app = UIApplication.shared
++        let others = (app.shortcutItems ?? []).filter { $0.type != self.fgramShortcutType }
++        let status = UIApplicationShortcutItem(type: self.fgramShortcutType, localizedTitle: "Fgram 1003",
++            localizedSubtitle: self.fgramLaunchStage + (self.fgramSceneAttached ? "" : " · без сцены"),
++            icon: nil, userInfo: nil)
++        app.shortcutItems = [status] + Array(others.prefix(3))
++    }
++
 +    private func fgramStep(_ stage: String) {
 +        guard !self.fgramLaunchFinished else { return }
 +        self.fgramLaunchStage = stage
-+        self.fgramLaunchLabel?.text = "Fgram 1002 · " + stage + (self.fgramSceneAttached ? "" : " · без сцены")
++        self.fgramPublishStage()
++        self.fgramLaunchLabel?.text = "Fgram 1003 · " + stage + (self.fgramSceneAttached ? "" : " · без сцены")
 +    }
 +
 +    private func fgramWatchLaunch() {
@@ -63,6 +76,7 @@ index 2081f37..393ead3 100644
 +        self.fgramStep("08 · Показ интерфейса")
 +        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self, weak controller] in
 +            guard let self, let controller, controller.viewIfLoaded?.window != nil else { return }
++            self.fgramStep(controller.view.bounds.isEmpty ? "09 · Пустая рамка" : "09 · Вид в окне")
 +            self.fgramLaunchFinished = true
 +            self.fgramLaunchLabel?.removeFromSuperview()
 +        }
@@ -71,15 +85,24 @@ index 2081f37..393ead3 100644
      private var authContextValue: UnauthorizedApplicationContext?
      private let authContext = Promise<UnauthorizedApplicationContext?>()
      private let authContextDisposable = MetaDisposable()
-@@ -444,6 +492,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -344,6 +406,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+         precondition(!testIsLaunched)
+         testIsLaunched = true
++        self.fgramStep("00 · Старт")
+         CrashReportCollector.shared.start()
+         // Before any account asks for the speech model list: the library's version and this build.
+         ChatInputDictationModels.registerClient()
+@@ -444,6 +507,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
          self.window = window
          self.nativeWindow = window
          
++        self.fgramStep("01 · Окно")
 +        self.fgramWatchLaunch()
          hostView.containerView.layer.addSublayer(MetalEngine.shared.rootLayer)
          // On the first start after an update, compile the pipelines that would otherwise stall their first use.
          if MetalEngine.shared.pipelineCache.isFresh {
-@@ -689,6 +738,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -689,6 +754,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
              networkEngineFactory: RustNetworkEngineFactory()
          )
          
@@ -87,7 +110,7 @@ index 2081f37..393ead3 100644
          let appGroupUrl: URL
          if let resolvedGroupUrl = maybeAppGroupUrl {
              appGroupUrl = resolvedGroupUrl
-@@ -1064,6 +1114,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -1064,6 +1130,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
              }
          }, chatReadsHeld: self.chatReadHold.isHeld)
          
@@ -95,7 +118,7 @@ index 2081f37..393ead3 100644
          let accountManager: AccountManager<TelegramAccountManagerTypes> = setupAccountManager(basePath: rootPath + "/accounts-metadata", isTemporary: false, isReadOnly: false, useCaches: true, removeDatabaseOnError: true, resetLocalSecrets: {
              try resetWalletLocalSecrets()
          })
-@@ -1127,12 +1178,14 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -1127,12 +1194,14 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
              }
          }
          
@@ -110,7 +133,7 @@ index 2081f37..393ead3 100644
              self.mainWindow?.hostView.containerView.backgroundColor =  initialPresentationDataAndSettings.presentationData.theme.chatList.backgroundColor
              
              let legacyBasePath = appGroupUrl.path
-@@ -1434,7 +1487,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -1434,7 +1503,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
          
          self.authContext.set(self.sharedContextPromise.get()
          |> deliverOnMainQueue
@@ -120,7 +143,7 @@ index 2081f37..393ead3 100644
              return sharedApplicationContext.sharedContext.activeAccountContexts
              |> map { primary, accounts, auth -> (AccountContext?, UnauthorizedAccount, [AccountContext])? in
                  if let auth = auth {
-@@ -1523,6 +1577,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -1523,6 +1593,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
  
                      self.mainWindow.debugAction = nil
                      self.mainWindow.viewController = context.rootController
@@ -128,7 +151,15 @@ index 2081f37..393ead3 100644
                      
                      #if DEBUG
                      if firstTime {
-@@ -1614,6 +1669,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -1597,6 +1668,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+                     authContextValue.rootController.dismiss()
+                 }
+             }
++            self.fgramPendingLogin = nil
+             self.authContextValue = context
+             if let context = context {
+                 let presentationData = context.sharedContext.currentPresentationData.with({ $0 })
+@@ -1614,13 +1686,30 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                  |> delay(0.5, queue: Queue.mainQueue())
                  let progressDisposable = progressSignal.start()
                  
@@ -136,20 +167,69 @@ index 2081f37..393ead3 100644
                  let isReady: Signal<Bool, NoError> = context.isReady.get()
                  authContextReadyDisposable.set((isReady
                  |> filter { $0 }
-@@ -1621,6 +1677,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+                 |> take(1)
                  |> deliverOnMainQueue).start(next: { _ in
                      progressDisposable.dispose()
-                     self.mainWindow.present(context.rootController, on: .root)
-+                    self.fgramDidPresent(context.rootController)
+-                    self.mainWindow.present(context.rootController, on: .root)
++                    let showLogin: () -> Void = { [weak self, weak context] in
++                        guard let self, let context, self.authContextValue === context else { return }
++                        self.mainWindow.present(context.rootController, on: .root)
++                        self.fgramDidPresent(context.rootController)
++                    }
++                    if ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 27 && !self.fgramSceneAttached {
++                        self.fgramStep("07B · Ожидание окна")
++                        self.fgramPendingLogin = showLogin
++                        // If there is no scene callback, retain the original presentation path.
++                        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self, weak context] in
++                            guard let self, let context, self.authContextValue === context, let pending = self.fgramPendingLogin else { return }
++                            self.fgramPendingLogin = nil
++                            pending()
++                        }
++                    } else {
++                        showLogin()
++                    }
                  }))
              } else {
                  authContextReadyDisposable.set(nil)
-@@ -1917,6 +1974,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
-         }
+@@ -1689,7 +1778,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+                 }
+             }
+             |> distinctUntilChanged
+-            |> deliverOnMainQueue).start(next: { items in
++            |> deliverOnMainQueue).start(next: { [weak self] items in
++                defer { self?.fgramPublishStage() }
+                 if items.isEmpty {
+                     UIApplication.shared.shortcutItems = nil
+                 } else {
+@@ -1918,6 +2008,12 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
  
          self.mainWindow?.updateDeviceMetrics()
-+        self.fgramSceneAttached = true
-+        self.fgramStep(self.fgramLaunchStage)
          self.window?.makeKeyAndVisible()
++        self.fgramSceneAttached = true
++        self.fgramPublishStage()
++        if let showLogin = self.fgramPendingLogin {
++            self.fgramPendingLogin = nil
++            DispatchQueue.main.async { showLogin() }
++        }
  
          for context in connectionOptions.urlContexts {
+             let url = context.url
+@@ -2142,6 +2238,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+     }
+ 
+     func handleWillResignActive() {
++        self.fgramPublishStage()
+         self.isActiveValue = false
+         self.isActivePromise.set(false)
+         self.clearNotificationsManager?.commitNow()
+@@ -3055,6 +3152,10 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+     }
+     
+     func handleShortcutItem(_ shortcutItem: UIApplicationShortcutItem, completionHandler: @escaping (Bool) -> Void) {
++        if shortcutItem.type == self.fgramShortcutType {
++            completionHandler(true)
++            return
++        }
+         let _ = (self.sharedContextPromise.get()
+         |> take(1)
+         |> deliverOnMainQueue).start(next: { sharedContext in
