@@ -1,0 +1,155 @@
+diff --git a/submodules/AuthorizationUI/Sources/AuthorizationSequenceController.swift b/submodules/AuthorizationUI/Sources/AuthorizationSequenceController.swift
+index 51a2637..9c2b61a 100644
+--- a/submodules/AuthorizationUI/Sources/AuthorizationSequenceController.swift
++++ b/submodules/AuthorizationUI/Sources/AuthorizationSequenceController.swift
+@@ -1285,7 +1285,8 @@ public final class AuthorizationSequenceController: NavigationController, ASAuth
+                     if let _ = self.viewControllers.last as? AuthorizationSequenceSplashController {
+                     } else {
+                         var controllers: [ViewController] = []
+-                        if self.otherAccountPhoneNumbers.1.isEmpty {
++                        // Test the first launch without the animated introduction on iOS 27.
++                        if self.otherAccountPhoneNumbers.1.isEmpty && ProcessInfo.processInfo.operatingSystemVersion.majorVersion != 27 {
+                             controllers.append(self.splashController())
+                         } else {
+                             controllers.append(self.phoneEntryController(countryCode: AuthorizationSequenceCountrySelectionController.defaultCountryCode(), number: "", splashController: nil))
+diff --git a/submodules/TelegramUI/Sources/AppDelegate.swift b/submodules/TelegramUI/Sources/AppDelegate.swift
+index 2081f37..393ead3 100644
+--- a/submodules/TelegramUI/Sources/AppDelegate.swift
++++ b/submodules/TelegramUI/Sources/AppDelegate.swift
+@@ -256,6 +256,54 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+     private let context = Promise<AuthorizedApplicationContext?>()
+     private let contextDisposable = MetaDisposable()
+     
++    // Local startup diagnostics only. Never include account or device identifiers.
++    private var fgramLaunchStage = "01 · Окно"
++    private var fgramSceneAttached = false
++    private var fgramLaunchFinished = false
++    private weak var fgramLaunchLabel: UILabel?
++
++    private func fgramStep(_ stage: String) {
++        guard !self.fgramLaunchFinished else { return }
++        self.fgramLaunchStage = stage
++        self.fgramLaunchLabel?.text = "Fgram 1002 · " + stage + (self.fgramSceneAttached ? "" : " · без сцены")
++    }
++
++    private func fgramWatchLaunch() {
++        DispatchQueue.main.asyncAfter(deadline: .now() + 6.0) { [weak self] in
++            guard let self, !self.fgramLaunchFinished, let window = self.window else { return }
++            let label = UILabel()
++            label.isUserInteractionEnabled = false
++            label.textAlignment = .center
++            label.textColor = .white
++            label.backgroundColor = UIColor(white: 0.1, alpha: 0.92)
++            label.font = UIFont.systemFont(ofSize: 14.0, weight: .medium)
++            label.adjustsFontSizeToFitWidth = true
++            label.minimumScaleFactor = 0.65
++            label.layer.cornerRadius = 12.0
++            label.clipsToBounds = true
++            label.translatesAutoresizingMaskIntoConstraints = false
++            window.addSubview(label)
++            NSLayoutConstraint.activate([
++                label.leadingAnchor.constraint(equalTo: window.leadingAnchor, constant: 16.0),
++                label.trailingAnchor.constraint(equalTo: window.trailingAnchor, constant: -16.0),
++                label.centerYAnchor.constraint(equalTo: window.centerYAnchor),
++                label.heightAnchor.constraint(equalToConstant: 46.0)
++            ])
++            self.fgramLaunchLabel = label
++            self.fgramStep(self.fgramLaunchStage)
++        }
++    }
++
++    private func fgramDidPresent(_ controller: UIViewController) {
++        guard !self.fgramLaunchFinished else { return }
++        self.fgramStep("08 · Показ интерфейса")
++        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self, weak controller] in
++            guard let self, let controller, controller.viewIfLoaded?.window != nil else { return }
++            self.fgramLaunchFinished = true
++            self.fgramLaunchLabel?.removeFromSuperview()
++        }
++    }
++
+     private var authContextValue: UnauthorizedApplicationContext?
+     private let authContext = Promise<UnauthorizedApplicationContext?>()
+     private let authContextDisposable = MetaDisposable()
+@@ -444,6 +492,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+         self.window = window
+         self.nativeWindow = window
+         
++        self.fgramWatchLaunch()
+         hostView.containerView.layer.addSublayer(MetalEngine.shared.rootLayer)
+         // On the first start after an update, compile the pipelines that would otherwise stall their first use.
+         if MetalEngine.shared.pipelineCache.isFresh {
+@@ -689,6 +738,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+             networkEngineFactory: RustNetworkEngineFactory()
+         )
+         
++        self.fgramStep("02 · Хранилище")
+         let appGroupUrl: URL
+         if let resolvedGroupUrl = maybeAppGroupUrl {
+             appGroupUrl = resolvedGroupUrl
+@@ -1064,6 +1114,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+             }
+         }, chatReadsHeld: self.chatReadHold.isHeld)
+         
++        self.fgramStep("03 · База аккаунтов")
+         let accountManager: AccountManager<TelegramAccountManagerTypes> = setupAccountManager(basePath: rootPath + "/accounts-metadata", isTemporary: false, isReadOnly: false, useCaches: true, removeDatabaseOnError: true, resetLocalSecrets: {
+             try resetWalletLocalSecrets()
+         })
+@@ -1127,12 +1178,14 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+             }
+         }
+         
++        self.fgramStep("04 · Настройки")
+         let sharedContextSignal = currentPresentationDataAndSettings(accountManager: accountManager, systemUserInterfaceStyle: systemUserInterfaceStyle)
+         |> map { initialPresentationDataAndSettings -> (AccountManager, InitialPresentationDataAndSettings) in
+             return (accountManager, initialPresentationDataAndSettings)
+         }
+         |> deliverOnMainQueue
+         |> mapToSignal { [self] accountManager, initialPresentationDataAndSettings -> Signal<(SharedApplicationContext, LoggingSettings), NoError> in
++            self.fgramStep("05 · Инициализация")
+             self.mainWindow?.hostView.containerView.backgroundColor =  initialPresentationDataAndSettings.presentationData.theme.chatList.backgroundColor
+             
+             let legacyBasePath = appGroupUrl.path
+@@ -1434,7 +1487,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+         
+         self.authContext.set(self.sharedContextPromise.get()
+         |> deliverOnMainQueue
+-        |> mapToSignal { sharedApplicationContext -> Signal<UnauthorizedApplicationContext?, NoError> in
++        |> mapToSignal { [weak self] sharedApplicationContext -> Signal<UnauthorizedApplicationContext?, NoError> in
++            self?.fgramStep("06 · Ожидание аккаунта")
+             return sharedApplicationContext.sharedContext.activeAccountContexts
+             |> map { primary, accounts, auth -> (AccountContext?, UnauthorizedAccount, [AccountContext])? in
+                 if let auth = auth {
+@@ -1523,6 +1577,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+ 
+                     self.mainWindow.debugAction = nil
+                     self.mainWindow.viewController = context.rootController
++                    self.fgramDidPresent(context.rootController)
+                     
+                     #if DEBUG
+                     if firstTime {
+@@ -1614,6 +1669,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+                 |> delay(0.5, queue: Queue.mainQueue())
+                 let progressDisposable = progressSignal.start()
+                 
++                self.fgramStep("07 · Подготовка входа")
+                 let isReady: Signal<Bool, NoError> = context.isReady.get()
+                 authContextReadyDisposable.set((isReady
+                 |> filter { $0 }
+@@ -1621,6 +1677,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+                 |> deliverOnMainQueue).start(next: { _ in
+                     progressDisposable.dispose()
+                     self.mainWindow.present(context.rootController, on: .root)
++                    self.fgramDidPresent(context.rootController)
+                 }))
+             } else {
+                 authContextReadyDisposable.set(nil)
+@@ -1917,6 +1974,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+         }
+ 
+         self.mainWindow?.updateDeviceMetrics()
++        self.fgramSceneAttached = true
++        self.fgramStep(self.fgramLaunchStage)
+         self.window?.makeKeyAndVisible()
+ 
+         for context in connectionOptions.urlContexts {
